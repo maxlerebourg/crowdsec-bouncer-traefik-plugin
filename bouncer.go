@@ -433,7 +433,7 @@ func (bouncer *Bouncer) ServeHTTP(rw http.ResponseWriter, req *http.Request) {
 		}
 	} else {
 		value, err := handleNoStreamCache(bouncer, remoteIP)
-		if err != nil {
+		if err != nil && bouncer.debug {
 			bouncer.log.Debug("handleNoStreamCache:crowdsecQuery " + err.Error())
 		}
 		if value == cache.NoBannedValue {
@@ -838,7 +838,7 @@ func crowdsecQuery(bouncer *Bouncer, stringURL string, data []byte) ([]byte, err
 	defer func() {
 		// net/http returns a conn to the idle pool once its body has been read to EOF, closing early discards it.
 		// Drain the body from the non-200 paths, which return earlier, keep their connections too.
-		if _, errDrain := io.Copy(io.Discard, res.Body); errDrain != nil {
+		if _, errDrain := io.Copy(io.Discard, res.Body); errDrain != nil && bouncer.debug {
 			bouncer.log.Debug("crowdsecQuery:drainBody " + errDrain.Error())
 		}
 		if errClose := res.Body.Close(); errClose != nil {
@@ -944,7 +944,7 @@ func appsecQuery(bouncer *Bouncer, ip string, httpReq *http.Request) (*AppSecRes
 	defer func() {
 		// net/http returns a conn to the idle pool once its body has been read to EOF, closing early discards it.
 		// Drain the body from the non-200 paths, which return earlier, keep their connections too.
-		if _, errDrain := io.Copy(io.Discard, res.Body); errDrain != nil {
+		if _, errDrain := io.Copy(io.Discard, res.Body); errDrain != nil && bouncer.debug {
 			bouncer.log.Debug("appsecQuery:drainBody " + errDrain.Error())
 		}
 		if errClose := res.Body.Close(); errClose != nil {
@@ -1000,7 +1000,9 @@ func reportMetrics(bouncer *Bouncer) error {
 	currentCount := atomic.LoadInt64(&blockedRequests)
 	windowSizeSeconds := int(now.Sub(lastMetricsPush).Seconds())
 
-	bouncer.log.Debug(fmt.Sprintf("reportMetrics: blocked_requests=%d window_size=%ds", currentCount, windowSizeSeconds))
+	if bouncer.debug {
+		bouncer.log.Debug(fmt.Sprintf("reportMetrics: blocked_requests=%d window_size=%ds", currentCount, windowSizeSeconds))
+	}
 
 	metrics := map[string]interface{}{
 		"remediation_components": []map[string]interface{}{

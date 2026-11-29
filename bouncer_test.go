@@ -817,6 +817,7 @@ func TestHandleNextServeHTTPRelaysStructuredAppsecChallenge(t *testing.T) {
 		remediationStatusCode:   http.StatusForbidden,
 		remediationCustomHeader: "X-Remediation",
 		log:                     logger.New("DEBUG", ""),
+		debug:                   true,
 	}
 
 	recorder := httptest.NewRecorder()
@@ -869,6 +870,7 @@ func serveAppsecEnvelope(t *testing.T, envelope string, recorder *httptest.Respo
 		remediationStatusCode:   http.StatusForbidden,
 		remediationCustomHeader: "X-Remediation",
 		log:                     logger.New("DEBUG", ""),
+		debug:                   true,
 	}
 	req := httptest.NewRequest(http.MethodGet, "http://example.com/protected", nil)
 	bouncer.handleNextServeHTTP(recorder, req, "192.0.2.10")
@@ -979,6 +981,7 @@ func TestHandleNextServeHTTPLegacyAppsecForbiddenFallsBackToBan(t *testing.T) {
 		remediationStatusCode:   http.StatusForbidden,
 		remediationCustomHeader: "X-Remediation",
 		log:                     logger.New("DEBUG", ""),
+		debug:                   true,
 	}
 
 	recorder := httptest.NewRecorder()
@@ -1329,6 +1332,7 @@ func TestHandleNextServeHTTPBodyReadErrorIsNotABan(t *testing.T) {
 				appsecBodyLimit:       10485760,
 				remediationStatusCode: http.StatusForbidden,
 				log:                   logger.New("DEBUG", ""),
+				debug:                 true,
 			}
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()

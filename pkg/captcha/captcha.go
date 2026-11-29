@@ -163,7 +163,9 @@ type responseProvider struct {
 // Validate Verify the captcha from provider API.
 func (c *Client) Validate(r *http.Request) (bool, error) {
 	if r.Method != http.MethodPost {
-		c.log.Debug("captcha:Validate invalid method: " + r.Method)
+		if c.debug {
+			c.log.Debug("captcha:Validate invalid method: " + r.Method)
+		}
 		return false, nil
 	}
 	var response = r.FormValue(c.infoProvider.response)
