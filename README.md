@@ -23,6 +23,8 @@ Appsec feature is supported from plugin version 1.2.0 and Crowdsec 1.6.0.
 
 Appsec bot detection is supported from plugin version 1.8.0 and Crowdsec 1.8.0.
 
+The plugin supports the latest minor version of Traefik v3, currently v3.8.
+
 The AppSec Component offers:
 
 - Low-effort virtual patching capabilities.
