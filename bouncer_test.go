@@ -218,7 +218,7 @@ func Test_handleStreamCache(t *testing.T) {
 	if err := handleStreamCache(bouncer); err != nil {
 		t.Fatalf("handleStreamCache() error = %v", err)
 	}
-	if got, err := cacheClient.Get("192.0.2.10"); err != nil || got != cache.BannedValue {
+	if got, err := cacheClient.Get("192.0.2.10"); err != nil || !strings.HasPrefix(got, cache.BannedValue+";") {
 		t.Errorf("expected the replacing ban to be cached, got %q, %v", got, err)
 	}
 }

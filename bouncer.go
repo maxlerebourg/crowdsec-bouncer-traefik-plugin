@@ -514,7 +514,19 @@ func (bouncer *Bouncer) handleRemediationServeHTTP(rw http.ResponseWriter, req *
 		bouncer.captchaClient.ServeHTTP(rw, req, remoteIP)
 		return
 	}
+	_, end, _ := strings.Cut(remediation, ";")
+	if until, err := strconv.ParseInt(end, 10, 64); err == nil && bouncer.remediationStatusCode == http.StatusTooManyRequests {
+		seconds := until - time.Now().Unix()
+		if seconds < 1 {
+			seconds = 1
+		}
+		rw.Header().Set("Retry-After", strconv.FormatInt(seconds, 10))
+	}
 	bouncer.handleBanServeHTTP(rw, req, remoteIP, configuration.ReasonLAPI)
+}
+
+func banValue(duration time.Duration) string {
+	return cache.BannedValue + ";" + strconv.FormatInt(time.Now().Add(duration).Unix(), 10)
 }
 
 func (bouncer *Bouncer) handleNextServeHTTP(rw http.ResponseWriter, req *http.Request, remoteIP string) {
@@ -688,7 +700,7 @@ func handleNoStreamCache(bouncer *Bouncer, remoteIP string) (string, error) {
 	var value string
 	switch decision.Type {
 	case "ban":
-		value = cache.BannedValue
+		value = banValue(duration)
 	case "captcha":
 		value = cache.CaptchaValue
 	default:
@@ -781,7 +793,7 @@ func handleStreamCache(bouncer *Bouncer) error {
 			var value string
 			switch decision.Type {
 			case "ban":
-				value = cache.BannedValue
+				value = banValue(duration)
 			case "captcha":
 				value = cache.CaptchaValue
 			default:
