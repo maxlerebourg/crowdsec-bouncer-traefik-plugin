@@ -416,6 +416,15 @@ make run
   - string
   - default: ""
   - Crowdsec LAPI key for the bouncer.
+- CrowdsecLapiScenariosContaining
+  - []string
+  - default: []
+  - Used in `live`, `none` and `stream` mode. Only decisions whose scenario contains one of these words are applied. For example `crowdsecurity/http` applies only the hub scenarios named `crowdsecurity/http-*`. A decision added with `cscli decisions add` takes its `--reason` as scenario, `manual 'ban' from '<machine>'` by default.
+- CrowdsecLapiScenariosNotContaining
+  - []string
+  - default: []
+  - Used in `live`, `none` and `stream` mode. Decisions whose scenario contains one of these words are not applied, for example `ssh` for SSH brute-force bans. With both options set, a decision must match both.
+  - In `stream` mode, a change to either option takes effect when Traefik restarts.
 - CrowdsecLapiTlsInsecureVerify
   - bool
   - default: false
@@ -650,6 +659,10 @@ http:
           crowdsecLapiScheme: http
           crowdsecLapiHost: crowdsec:8080
           crowdsecLapiPath: "/"
+          crowdsecLapiScenariosContaining:
+            - crowdsecurity/http
+          crowdsecLapiScenariosNotContaining:
+            - ssh
           crowdsecLapiTLSInsecureVerify: false
           crowdsecCapiMachineId: login
           crowdsecCapiPassword: password
