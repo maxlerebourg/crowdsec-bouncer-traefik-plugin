@@ -503,6 +503,12 @@ make run
   - default: 403
   - HTTP status code for banned user (not captcha)
   - AppSec bans are answered with the `http_status` of the AppSec response instead, which is 403 unless `user_blocked_http_code` or [SetReturnCode()](https://docs.crowdsec.net/docs/appsec/hooks/#on_match) changes it
+- RemediationFallback
+  - string
+  - default: `ban`, expected values are: `ban`, `captcha`, `ignore`
+  - Remediation applied for a LAPI decision whose type is neither `ban` nor `captcha`, such as a custom type set by a CrowdSec profile.
+  - `ignore` skips such decisions: they do not block the IP, and in `stream` mode their deletion does not clear another decision on the same IP. `captcha` bans instead when `CaptchaProvider` is not set.
+  - In `live` and `none` mode, when an IP has several decisions, a ban wins over a captcha after this fallback is applied. In `stream` mode the cache keeps one remediation per IP, so the last decision received wins.
 - CrowdsecCapiMachineId
   - string
   - Used only in `alone` mode, login for Crowdsec CAPI
@@ -632,6 +638,7 @@ http:
           streamStartupBlock: true
           defaultDecisionSeconds: 60
           remediationStatusCode: 403
+          remediationFallback: ban
           httpTimeoutSeconds: 10
           crowdsecMode: live
           crowdsecAppsecEnabled: false

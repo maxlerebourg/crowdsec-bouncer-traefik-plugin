@@ -116,6 +116,7 @@ type Bouncer struct {
 	updateMaxFailure          int64
 	defaultDecisionTimeout    int64
 	remediationStatusCode     int
+	remediationFallback       string
 	remediationCustomHeader   string
 	forwardedCustomHeader     string
 	crowdsecStreamRoute       string
@@ -250,6 +251,7 @@ func New(_ context.Context, next http.Handler, config *configuration.Config, nam
 		forwardedCustomHeader:     config.ForwardedHeadersCustomName,
 		defaultDecisionTimeout:    config.DefaultDecisionSeconds,
 		remediationStatusCode:     config.RemediationStatusCode,
+		remediationFallback:       config.RemediationFallback,
 		redisUnreachableBlock:     config.RedisCacheUnreachableBlock,
 		banTemplate:               banTemplate,
 		banTemplateContentType:    banTemplateContentType,
@@ -675,25 +677,26 @@ func handleNoStreamCache(bouncer *Bouncer, remoteIP string) (string, error) {
 		return cache.NoBannedValue, nil
 	}
 	var decision Decision
+	value := ""
 	for _, d := range decisions {
-		decision = d
-		if decision.Type == "ban" {
+		remediation := bouncer.remediationValue(d.Type)
+		if remediation == "" {
+			continue
+		}
+		decision, value = d, remediation
+		if value == cache.BannedValue {
 			break
 		}
+	}
+	if value == "" {
+		if isLiveMode {
+			bouncer.cacheClient.Set(remoteIP, cache.NoBannedValue, bouncer.defaultDecisionTimeout)
+		}
+		return cache.NoBannedValue, nil
 	}
 	duration, err := time.ParseDuration(decision.Duration)
 	if err != nil {
 		return cache.BannedValue, fmt.Errorf("handleNoStreamCache:parseDuration %w", err)
-	}
-	var value string
-	switch decision.Type {
-	case "ban":
-		value = cache.BannedValue
-	case "captcha":
-		value = cache.CaptchaValue
-	default:
-		bouncer.log.Info("handleStreamCache:unknownType " + decision.Type)
-		value = cache.BannedValue
 	}
 	if isLiveMode && bouncer.defaultDecisionTimeout > 0 {
 		durationSecond := int64(duration.Seconds())
@@ -773,27 +776,38 @@ func handleStreamCache(bouncer *Bouncer) error {
 		return fmt.Errorf("handleStreamCache:parseBody %w", err)
 	}
 	for _, decision := range stream.Deleted {
-		bouncer.cacheClient.Delete(decision.Value)
+		if bouncer.remediationValue(decision.Type) != "" {
+			bouncer.cacheClient.Delete(decision.Value)
+		}
 	}
 	for _, decision := range stream.New {
 		duration, err := time.ParseDuration(decision.Duration)
-		if err == nil {
-			var value string
-			switch decision.Type {
-			case "ban":
-				value = cache.BannedValue
-			case "captcha":
-				value = cache.CaptchaValue
-			default:
-				bouncer.log.Info("handleStreamCache:unknownType " + decision.Type)
-				value = cache.BannedValue
-			}
+		value := bouncer.remediationValue(decision.Type)
+		if err == nil && value != "" {
 			bouncer.cacheClient.Set(decision.Value, value, int64(duration.Seconds()))
 		}
 	}
 	bouncer.log.Debug("handleStreamCache:updated")
 	isCrowdsecStreamStartup = false
 	return nil
+}
+
+func (bouncer *Bouncer) remediationValue(decisionType string) string {
+	switch decisionType {
+	case "ban":
+		return cache.BannedValue
+	case "captcha":
+		return cache.CaptchaValue
+	}
+	bouncer.log.Info(fmt.Sprintf("remediationValue:unknownType type:%s fallback:%s", decisionType, bouncer.remediationFallback))
+	switch bouncer.remediationFallback {
+	case configuration.FallbackIgnore:
+		return ""
+	case configuration.FallbackCaptcha:
+		return cache.CaptchaValue
+	default:
+		return cache.BannedValue
+	}
 }
 
 func isReverseProxyError(statusCode int) bool {

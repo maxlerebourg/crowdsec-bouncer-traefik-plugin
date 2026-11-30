@@ -41,6 +41,9 @@ const (
 	RecaptchaProvider = "recaptcha"
 	TurnstileProvider = "turnstile"
 	CustomProvider    = "custom"
+	FallbackBan       = "ban"
+	FallbackCaptcha   = "captcha"
+	FallbackIgnore    = "ignore"
 )
 
 // Config the plugin configuration.
@@ -92,6 +95,7 @@ type Config struct {
 	StreamStartupBlock                         bool     `json:"streamStartupBlock,omitempty"`
 	DefaultDecisionSeconds                     int64    `json:"defaultDecisionSeconds,omitempty"`
 	RemediationStatusCode                      int      `json:"remediationStatusCode,omitempty"`
+	RemediationFallback                        string   `json:"remediationFallback,omitempty"`
 	HTTPTimeoutSeconds                         int64    `json:"httpTimeoutSeconds,omitempty"`
 	TraceHeadersCustomName                     string   `json:"traceHeadersCustomName,omitempty"`
 	RemediationHeadersCustomName               string   `json:"remediationHeadersCustomName,omitempty"`
@@ -170,6 +174,7 @@ func New() *Config {
 		StreamStartupBlock:                true,
 		DefaultDecisionSeconds:            60,
 		RemediationStatusCode:             http.StatusForbidden,
+		RemediationFallback:               FallbackBan,
 		HTTPTimeoutSeconds:                10,
 		CaptchaProvider:                   "",
 		CaptchaCustomJsURL:                "",
@@ -498,6 +503,9 @@ func validateParamsRequired(config *Config) error {
 	}
 	if config.RemediationStatusCode < 100 || config.RemediationStatusCode >= 600 {
 		return errors.New("RemediationStatusCode: cannot be less than 100 and more than 600")
+	}
+	if !contains([]string{"", FallbackBan, FallbackCaptcha, FallbackIgnore}, config.RemediationFallback) {
+		return errors.New("RemediationFallback: must be one of 'ban', 'captcha' or 'ignore'")
 	}
 
 	if !contains([]string{NoneMode, LiveMode, StreamMode, AloneMode, AppsecMode}, config.CrowdsecMode) {
