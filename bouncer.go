@@ -708,6 +708,24 @@ func handleNoStreamCache(bouncer *Bouncer, remoteIP string) (string, error) {
 	return value, errors.New("handleNoStreamCache:banned")
 }
 
+func (bouncer *Bouncer) remediationValue(decisionType string) string {
+	switch decisionType {
+	case "ban":
+		return cache.BannedValue
+	case "captcha":
+		return cache.CaptchaValue
+	}
+	bouncer.log.Info(fmt.Sprintf("remediationValue:unknownType type:%s fallback:%s", decisionType, bouncer.remediationFallback))
+	switch bouncer.remediationFallback {
+	case configuration.FallbackIgnore:
+		return ""
+	case configuration.FallbackCaptcha:
+		return cache.CaptchaValue
+	default:
+		return cache.BannedValue
+	}
+}
+
 func getToken(bouncer *Bouncer) error {
 	loginURL := url.URL{
 		Scheme: bouncer.crowdsecScheme,
@@ -790,24 +808,6 @@ func handleStreamCache(bouncer *Bouncer) error {
 	bouncer.log.Debug("handleStreamCache:updated")
 	isCrowdsecStreamStartup = false
 	return nil
-}
-
-func (bouncer *Bouncer) remediationValue(decisionType string) string {
-	switch decisionType {
-	case "ban":
-		return cache.BannedValue
-	case "captcha":
-		return cache.CaptchaValue
-	}
-	bouncer.log.Info(fmt.Sprintf("remediationValue:unknownType type:%s fallback:%s", decisionType, bouncer.remediationFallback))
-	switch bouncer.remediationFallback {
-	case configuration.FallbackIgnore:
-		return ""
-	case configuration.FallbackCaptcha:
-		return cache.CaptchaValue
-	default:
-		return cache.BannedValue
-	}
 }
 
 func isReverseProxyError(statusCode int) bool {
