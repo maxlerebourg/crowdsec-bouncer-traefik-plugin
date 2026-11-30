@@ -15,6 +15,7 @@ set -euo pipefail
 
 # Pinned to match the Docker suite (tests/e2e/scenarios/*/docker-compose.yml).
 TRAEFIK_VERSION="${TRAEFIK_VERSION:-v3.8.0}"
+YAEGI_RUNTIME="${YAEGI_RUNTIME:-}"
 
 WEB_PORT="${WEB_PORT:-8089}"
 LAPI_PORT="${LAPI_PORT:-8090}"
@@ -182,6 +183,9 @@ start_stack() {
   ln -s "$REPO_ROOT" "$WORKDIR/plugins-local/src/github.com/maxlerebourg/crowdsec-bouncer-traefik-plugin"
 
   sed -e "s|@@WEB_PORT@@|${WEB_PORT}|g" "$MOCK_LIB_DIR/traefik.yml" > "$WORKDIR/traefik.yml"
+  if [[ -n "$YAEGI_RUNTIME" ]]; then
+    printf '  defaultRuntimeVersion: %s\n' "$YAEGI_RUNTIME" >> "$WORKDIR/traefik.yml"
+  fi
 
   # Render the scenario's dynamic config with the live ports / key / paths.
   sed \

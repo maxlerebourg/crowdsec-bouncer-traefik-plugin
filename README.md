@@ -570,6 +570,8 @@ experimental:
       version: vX.Y.Z # To update
 ```
 
+The plugin also runs on Yaegi v2, the interpreter that Traefik v3.8 offers as an experimental option. To use it, add `defaultRuntimeVersion: v2` under `experimental` in the static configuration.
+
 ```yaml
 # Simplified dynamic configuration
 
