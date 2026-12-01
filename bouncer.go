@@ -544,12 +544,19 @@ func (bouncer *Bouncer) isAppsecExcluded(req *http.Request, remoteIP string) boo
 }
 
 func (bouncer *Bouncer) handleAppsecDecisionServeHTTP(rw http.ResponseWriter, req *http.Request, remoteIP string, decision *AppSecResponse) bool {
-	switch {
-	case decision == nil || decision.Action == configuration.ActionAllow:
+	if decision == nil || decision.Action == configuration.ActionAllow {
 		return false
-	case decision.Action == configuration.ActionChallenge:
+	}
+	if decision.Action == configuration.ActionChallenge {
 		bouncer.handleAppsecResponseServeHTTP(rw, req, decision)
-	case decision.Action == configuration.ActionCaptcha && bouncer.captchaClient.Valid && req.Method != http.MethodHead:
+		return true
+	}
+	// Unknown actions, set by SetRemediation() in an AppSec hook, follow remediationFallback like LAPI decisions.
+	remediation := bouncer.remediationValue(decision.Action)
+	switch {
+	case remediation == "":
+		return false
+	case remediation == cache.CaptchaValue && req.Method != http.MethodHead:
 		if bouncer.captchaClient.Check(remoteIP) {
 			if !bouncer.captchaClient.HasResponse(req) {
 				return false
@@ -699,11 +706,14 @@ func handleNoStreamCache(bouncer *Bouncer, remoteIP string) (string, error) {
 	return value, errors.New("handleNoStreamCache:banned")
 }
 
+// remediationValue maps a LAPI decision type or an AppSec action to the cached remediation.
+// A captcha without a configured provider is handled as an unknown type.
+// An empty value means the decision is ignored.
 func (bouncer *Bouncer) remediationValue(decisionType string) string {
-	switch decisionType {
-	case configuration.ActionBan:
+	switch {
+	case decisionType == configuration.ActionBan:
 		return cache.BannedValue
-	case configuration.ActionCaptcha:
+	case decisionType == configuration.ActionCaptcha && bouncer.captchaClient.Valid:
 		return cache.CaptchaValue
 	}
 	bouncer.log.Info(fmt.Sprintf("remediationValue:unknownType type:%s fallback:%s", decisionType, bouncer.remediationFallback))
@@ -711,7 +721,10 @@ func (bouncer *Bouncer) remediationValue(decisionType string) string {
 	case configuration.ActionIgnore:
 		return ""
 	case configuration.ActionCaptcha:
-		return cache.CaptchaValue
+		if bouncer.captchaClient.Valid {
+			return cache.CaptchaValue
+		}
+		return cache.BannedValue
 	default:
 		return cache.BannedValue
 	}
