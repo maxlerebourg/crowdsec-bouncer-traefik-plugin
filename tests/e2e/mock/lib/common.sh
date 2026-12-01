@@ -180,12 +180,19 @@ start_stack() {
   WORKDIR="$(mktemp -d)"
   # Expose the plugin source where Traefik's localPlugins loader expects it.
   mkdir -p "$WORKDIR/plugins-local/src/github.com/maxlerebourg"
-  ln -s "$REPO_ROOT" "$WORKDIR/plugins-local/src/github.com/maxlerebourg/crowdsec-bouncer-traefik-plugin"
+  local plugin_src="$REPO_ROOT"
+  if [[ "$YAEGI_RUNTIME" == "v1" ]]; then
+    plugin_src="$WORKDIR/plugin-v1"
+    mkdir -p "$plugin_src"
+    local entry
+    for entry in "$REPO_ROOT"/* "$REPO_ROOT"/.[!.]*; do
+      [[ "$(basename "$entry")" == ".traefik.yml" ]] || ln -s "$entry" "$plugin_src/"
+    done
+    grep -v "^runtimeVersion:" "$REPO_ROOT/.traefik.yml" > "$plugin_src/.traefik.yml"
+  fi
+  ln -s "$plugin_src" "$WORKDIR/plugins-local/src/github.com/maxlerebourg/crowdsec-bouncer-traefik-plugin"
 
   sed -e "s|@@WEB_PORT@@|${WEB_PORT}|g" "$MOCK_LIB_DIR/traefik.yml" > "$WORKDIR/traefik.yml"
-  if [[ -n "$YAEGI_RUNTIME" ]]; then
-    printf '  defaultRuntimeVersion: %s\n' "$YAEGI_RUNTIME" >> "$WORKDIR/traefik.yml"
-  fi
 
   # Render the scenario's dynamic config with the live ports / key / paths.
   sed \
