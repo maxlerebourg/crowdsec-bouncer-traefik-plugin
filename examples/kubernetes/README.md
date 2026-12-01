@@ -59,6 +59,18 @@ What `traefik/values.yml` sets:
 - `accessLog` writes JSON access logs for the CrowdSec agent. It keeps the `User-Agent` header, which the `crowdsecurity/traefik` parser reads, and drops the others so that cookies and `Authorization` headers stay out of the logs.
 - `externalTrafficPolicy: Local` keeps the client IP on the LoadBalancer service. With the default `Cluster` policy, nodes rewrite the source address and every request looks like it comes from a node. If Traefik sits behind another proxy or a CDN, see `ForwardedHeadersTrustedIPs` in the [main README](../../README.md).
 
+#### Or load the plugin from its image
+
+Each release is also published as `ghcr.io/maxlerebourg/crowdsec-bouncer-traefik-plugin:<version>`, an image that only holds the plugin's source. `traefik/values-oci.yml` mounts it as an image volume and declares it as a local plugin, so Traefik does not download the plugin from the catalog when a pod starts, and a registry proxy can cache it. Use it instead of `traefik/values.yml`:
+
+```bash
+helm upgrade --install traefik traefik/traefik --version 42.4.3 \
+  --namespace traefik --values ./traefik/values-oci.yml
+kubectl -n traefik rollout status deployment/traefik
+```
+
+Image volumes are on by default from Kubernetes 1.35, and need a container runtime that supports them: containerd 2.1 or later, or CRI-O.
+
 #### Install the middleware and whoami
 
 ```bash

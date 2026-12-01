@@ -19,6 +19,9 @@ jobs:
   publish:
     name: Tag and publish
     runs-on: ubuntu-latest
+    outputs:
+      release: ${{ steps.resolve.outputs.release }}
+      version: ${{ steps.resolve.outputs.version }}
     steps:
       - name: Check out the pushed commit
         uses: actions/checkout@v7
@@ -51,3 +54,14 @@ jobs:
           git tag -a "$VERSION" -m "$VERSION"
           git push origin "$VERSION"
           gh release create "$VERSION" --title "$VERSION" --generate-notes $PRERELEASE
+
+  image:
+    name: Publish the plugin image
+    needs: publish
+    if: needs.publish.outputs.release == 'true'
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/release-image.yml
+    with:
+      version: ${{ needs.publish.outputs.version }}
