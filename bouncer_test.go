@@ -223,6 +223,83 @@ func Test_handleStreamCache(t *testing.T) {
 	}
 }
 
+func Test_remediationFallback(t *testing.T) {
+	throttle := `{"type": "throttle", "scope": "Ip", "value": "192.0.2.20", "duration": "1h"}`
+	tests := []struct {
+		name      string
+		fallback  string
+		decisions string
+		want      string
+	}{
+		{"an unknown type is a ban by default", "", "[" + throttle + "]", cache.BannedValue},
+		{"an unknown type follows the captcha fallback", configuration.ActionCaptcha, "[" + throttle + "]", cache.CaptchaValue},
+		{"an unknown type is ignored", configuration.ActionIgnore, "[" + throttle + "]", cache.NoBannedValue},
+		{"a ban wins over an unknown type turned into a captcha", configuration.ActionCaptcha, "[" + throttle + `, {"type": "ban", "duration": "1h"}]`, cache.BannedValue},
+		{"an ignored type leaves the captcha", configuration.ActionIgnore, `[{"type": "captcha", "duration": "1h"}, ` + throttle + "]", cache.CaptchaValue},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = w.Write([]byte(tt.decisions))
+			}))
+			defer server.Close()
+			serverURL, _ := url.Parse(server.URL)
+			bouncer := &Bouncer{
+				crowdsecScheme:      serverURL.Scheme,
+				crowdsecHost:        serverURL.Host,
+				crowdsecPath:        "/",
+				crowdsecHeader:      "X-Api-Key",
+				crowdsecMode:        configuration.NoneMode,
+				remediationFallback: tt.fallback,
+				httpClient:          server.Client(),
+				log:                 logger.New("ERROR", ""),
+			}
+			if got, _ := handleNoStreamCache(bouncer, "192.0.2.20"); got != tt.want {
+				t.Errorf("handleNoStreamCache() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+
+	for _, tt := range []struct {
+		fallback string
+		want     string
+	}{
+		{configuration.ActionIgnore, cache.BannedValue},
+		{configuration.ActionBan, ""},
+	} {
+		t.Run("stream deletion of an unknown type with fallback "+tt.fallback, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = w.Write([]byte(`{"deleted": [` + throttle + `], "new": []}`))
+			}))
+			defer server.Close()
+			serverURL, _ := url.Parse(server.URL)
+			log := logger.New("ERROR", "")
+			cacheClient := &cache.Client{}
+			cacheClient.New(log, false, "", nil, "", "")
+			cacheClient.Delete(cacheTimeoutKey)
+			cacheClient.Set("192.0.2.20", cache.BannedValue, 3600)
+			bouncer := &Bouncer{
+				crowdsecScheme:      serverURL.Scheme,
+				crowdsecHost:        serverURL.Host,
+				crowdsecHeader:      "X-Api-Key",
+				crowdsecStreamRoute: "/v1/decisions/stream",
+				updateInterval:      60,
+				remediationFallback: tt.fallback,
+				httpClient:          server.Client(),
+				cacheClient:         cacheClient,
+				log:                 log,
+			}
+			if err := handleStreamCache(bouncer); err != nil {
+				t.Fatalf("handleStreamCache() error = %v", err)
+			}
+			cacheClient.Delete(cacheTimeoutKey)
+			if got, _ := cacheClient.Get("192.0.2.20"); got != tt.want {
+				t.Errorf("cached value = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
 func Test_crowdsecQuery_returnsBody(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, _ *http.Request) {
 		rw.WriteHeader(http.StatusOK)
