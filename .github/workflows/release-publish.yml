@@ -60,8 +60,9 @@ jobs:
     needs: publish
     if: needs.publish.outputs.release == 'true'
     permissions:
-      contents: read
+      contents: write
       packages: write
+      id-token: write
     uses: ./.github/workflows/release-image.yml
     with:
       version: ${{ needs.publish.outputs.version }}

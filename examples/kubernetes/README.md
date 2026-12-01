@@ -71,6 +71,19 @@ kubectl -n traefik rollout status deployment/traefik
 
 Image volumes are on by default from Kubernetes 1.35, and need a container runtime that supports them: containerd 2.1 or later, or CRI-O.
 
+The image is signed with keyless [cosign](https://docs.sigstore.dev/cosign/) by the release workflow, and carries a signed SPDX SBOM, also attached to the GitHub release. To verify them (cosign 3):
+
+```bash
+IMAGE=ghcr.io/maxlerebourg/crowdsec-bouncer-traefik-plugin:v1.8.2
+IDENTITY='^https://github\.com/maxlerebourg/crowdsec-bouncer-traefik-plugin/\.github/workflows/release-image\.yml@refs/heads/main$'
+cosign verify "$IMAGE" \
+  --certificate-identity-regexp "$IDENTITY" \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+cosign verify-attestation "$IMAGE" --type spdxjson \
+  --certificate-identity-regexp "$IDENTITY" \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+```
+
 #### Install the middleware and whoami
 
 ```bash
