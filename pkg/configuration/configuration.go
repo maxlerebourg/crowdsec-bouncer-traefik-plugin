@@ -41,9 +41,11 @@ const (
 	RecaptchaProvider = "recaptcha"
 	TurnstileProvider = "turnstile"
 	CustomProvider    = "custom"
-	FallbackBan       = "ban"
-	FallbackCaptcha   = "captcha"
-	FallbackIgnore    = "ignore"
+	ActionAllow       = "allow"
+	ActionBan         = "ban"
+	ActionCaptcha     = "captcha"
+	ActionChallenge   = "challenge"
+	ActionIgnore      = "ignore"
 )
 
 // Config the plugin configuration.
@@ -174,7 +176,7 @@ func New() *Config {
 		StreamStartupBlock:                true,
 		DefaultDecisionSeconds:            60,
 		RemediationStatusCode:             http.StatusForbidden,
-		RemediationFallback:               FallbackBan,
+		RemediationFallback:               ActionBan,
 		HTTPTimeoutSeconds:                10,
 		CaptchaProvider:                   "",
 		CaptchaCustomJsURL:                "",
@@ -504,7 +506,7 @@ func validateParamsRequired(config *Config) error {
 	if config.RemediationStatusCode < 100 || config.RemediationStatusCode >= 600 {
 		return errors.New("RemediationStatusCode: cannot be less than 100 and more than 600")
 	}
-	if !contains([]string{"", FallbackBan, FallbackCaptcha, FallbackIgnore}, config.RemediationFallback) {
+	if !contains([]string{"", ActionBan, ActionCaptcha, ActionIgnore}, config.RemediationFallback) {
 		return errors.New("RemediationFallback: must be one of 'ban', 'captcha' or 'ignore'")
 	}
 

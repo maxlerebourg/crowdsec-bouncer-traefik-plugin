@@ -105,7 +105,7 @@ func (c *Client) ServeHTTP(rw http.ResponseWriter, r *http.Request, remoteIP str
 	}
 	rw.Header().Set("Content-Type", c.templateContentType)
 	if c.remediationCustomHeader != "" {
-		rw.Header().Set(c.remediationCustomHeader, "captcha")
+		rw.Header().Set(c.remediationCustomHeader, configuration.ActionCaptcha)
 	}
 	rw.WriteHeader(http.StatusOK)
 	err = c.template.Execute(rw, map[string]string{
