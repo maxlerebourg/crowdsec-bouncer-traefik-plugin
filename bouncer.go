@@ -516,7 +516,6 @@ func (bouncer *Bouncer) handleRemediationServeHTTP(rw http.ResponseWriter, req *
 	if remediation == cache.CaptchaValue && bouncer.captchaClient.Valid && req.Method != http.MethodHead {
 		if !bouncer.handleCaptchaServeHTTP(rw, req, remoteIP) {
 			bouncer.handleNextServeHTTP(rw, req, remoteIP)
-			return
 		}
 		return
 	}
