@@ -498,19 +498,26 @@ func (bouncer *Bouncer) handleBanStatusServeHTTP(rw http.ResponseWriter, req *ht
 	}
 }
 
+func (bouncer *Bouncer) handleCaptchaServeHTTP(rw http.ResponseWriter, req *http.Request, remoteIP string) bool {
+	if bouncer.captchaClient.Check(remoteIP) {
+		if bouncer.captchaClient.HasResponse(req) {
+			bouncer.captchaClient.ServeSolved(rw, req)
+			return true
+		}
+		return false
+	}
+	atomic.AddInt64(&blockedRequests, 1)
+	bouncer.captchaClient.ServeHTTP(rw, req, remoteIP)
+	return true
+}
+
 func (bouncer *Bouncer) handleRemediationServeHTTP(rw http.ResponseWriter, req *http.Request, remoteIP, remediation string) {
 	bouncer.log.Debug(fmt.Sprintf("handleRemediationServeHTTP ip:%s remediation:%s", remoteIP, remediation))
-	if bouncer.captchaClient.Valid && remediation == cache.CaptchaValue && req.Method != http.MethodHead {
-		if bouncer.captchaClient.Check(remoteIP) {
-			if bouncer.captchaClient.HasResponse(req) {
-				bouncer.captchaClient.ServeSolved(rw, req)
-				return
-			}
+	if remediation == cache.CaptchaValue && bouncer.captchaClient.Valid && req.Method != http.MethodHead {
+		if !bouncer.handleCaptchaServeHTTP(rw, req, remoteIP) {
 			bouncer.handleNextServeHTTP(rw, req, remoteIP)
 			return
 		}
-		atomic.AddInt64(&blockedRequests, 1) //  If we serve a captcha that should count as a dropped request.
-		bouncer.captchaClient.ServeHTTP(rw, req, remoteIP)
 		return
 	}
 	bouncer.handleBanServeHTTP(rw, req, remoteIP, configuration.ReasonLAPI)
@@ -544,10 +551,10 @@ func (bouncer *Bouncer) isAppsecExcluded(req *http.Request, remoteIP string) boo
 }
 
 func (bouncer *Bouncer) handleAppsecDecisionServeHTTP(rw http.ResponseWriter, req *http.Request, remoteIP string, decision *AppSecResponse) bool {
-	if decision == nil || decision.Action == configuration.ActionAllow {
+	switch {
+	case decision == nil || decision.Action == configuration.ActionAllow:
 		return false
-	}
-	if decision.Action == configuration.ActionChallenge {
+	case decision.Action == configuration.ActionChallenge:
 		bouncer.handleAppsecResponseServeHTTP(rw, req, decision)
 		return true
 	}
@@ -556,23 +563,16 @@ func (bouncer *Bouncer) handleAppsecDecisionServeHTTP(rw http.ResponseWriter, re
 	switch {
 	case remediation == "":
 		return false
-	case remediation == cache.CaptchaValue && req.Method != http.MethodHead:
-		if bouncer.captchaClient.Check(remoteIP) {
-			if !bouncer.captchaClient.HasResponse(req) {
-				return false
-			}
-			bouncer.captchaClient.ServeSolved(rw, req)
-			return true
-		}
-		atomic.AddInt64(&blockedRequests, 1)
-		bouncer.captchaClient.ServeHTTP(rw, req, remoteIP)
+	case remediation == cache.CaptchaValue && bouncer.captchaClient.Valid && req.Method != http.MethodHead:
+		return bouncer.handleCaptchaServeHTTP(rw, req, remoteIP)
 	case decision.HTTPStatus >= http.StatusOK && decision.HTTPStatus <= 599:
 		// An AppSec ban with http_status set by SetReturnCode(), response with it.
 		bouncer.handleBanStatusServeHTTP(rw, req, remoteIP, configuration.ReasonAPPSEC, decision.HTTPStatus)
+		return true
 	default:
 		bouncer.handleBanServeHTTP(rw, req, remoteIP, configuration.ReasonAPPSEC)
+		return true
 	}
-	return true
 }
 
 func (bouncer *Bouncer) handleAppsecErrorServeHTTP(rw http.ResponseWriter, req *http.Request, remoteIP string, err error) {
@@ -706,25 +706,21 @@ func handleNoStreamCache(bouncer *Bouncer, remoteIP string) (string, error) {
 	return value, errors.New("handleNoStreamCache:banned")
 }
 
-// remediationValue maps a LAPI decision type or an AppSec action to the cached remediation.
-// A captcha without a configured provider is handled as an unknown type.
-// An empty value means the decision is ignored.
 func (bouncer *Bouncer) remediationValue(decisionType string) string {
 	switch {
+	case decisionType == configuration.ActionAllow:
+		return ""
 	case decisionType == configuration.ActionBan:
 		return cache.BannedValue
 	case decisionType == configuration.ActionCaptcha && bouncer.captchaClient.Valid:
 		return cache.CaptchaValue
 	}
 	bouncer.log.Info(fmt.Sprintf("remediationValue:unknownType type:%s fallback:%s", decisionType, bouncer.remediationFallback))
-	switch bouncer.remediationFallback {
-	case configuration.ActionIgnore:
+	switch {
+	case bouncer.remediationFallback == configuration.ActionIgnore:
 		return ""
-	case configuration.ActionCaptcha:
-		if bouncer.captchaClient.Valid {
-			return cache.CaptchaValue
-		}
-		return cache.BannedValue
+	case bouncer.remediationFallback == configuration.ActionCaptcha && bouncer.captchaClient.Valid:
+		return cache.CaptchaValue
 	default:
 		return cache.BannedValue
 	}
