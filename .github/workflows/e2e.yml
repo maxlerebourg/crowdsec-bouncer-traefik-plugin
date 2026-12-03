@@ -33,6 +33,10 @@ jobs:
       # them, while make still exits non-zero if any scenario failed.
       - name: Run mock scenarios
         run: make -k e2e_mock
+      - name: Run mock scenarios with Yaegi v1
+        env:
+          YAEGI_RUNTIME: v1
+        run: make -k e2e_mock
       - name: Upload logs on failure
         if: failure()
         uses: actions/upload-artifact@v7

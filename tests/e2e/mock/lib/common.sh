@@ -15,6 +15,7 @@ set -euo pipefail
 
 # Pinned to match the Docker suite (tests/e2e/scenarios/*/docker-compose.yml).
 TRAEFIK_VERSION="${TRAEFIK_VERSION:-v3.8.0}"
+YAEGI_RUNTIME="${YAEGI_RUNTIME:-}"
 
 WEB_PORT="${WEB_PORT:-8089}"
 LAPI_PORT="${LAPI_PORT:-8090}"
@@ -179,7 +180,17 @@ start_stack() {
   WORKDIR="$(mktemp -d)"
   # Expose the plugin source where Traefik's localPlugins loader expects it.
   mkdir -p "$WORKDIR/plugins-local/src/github.com/maxlerebourg"
-  ln -s "$REPO_ROOT" "$WORKDIR/plugins-local/src/github.com/maxlerebourg/crowdsec-bouncer-traefik-plugin"
+  local plugin_src="$REPO_ROOT"
+  if [[ "$YAEGI_RUNTIME" == "v1" ]]; then
+    plugin_src="$WORKDIR/plugin-v1"
+    mkdir -p "$plugin_src"
+    local entry
+    for entry in "$REPO_ROOT"/* "$REPO_ROOT"/.[!.]*; do
+      [[ "$(basename "$entry")" == ".traefik.yml" ]] || ln -s "$entry" "$plugin_src/"
+    done
+    grep -v "^runtimeVersion:" "$REPO_ROOT/.traefik.yml" > "$plugin_src/.traefik.yml"
+  fi
+  ln -s "$plugin_src" "$WORKDIR/plugins-local/src/github.com/maxlerebourg/crowdsec-bouncer-traefik-plugin"
 
   sed -e "s|@@WEB_PORT@@|${WEB_PORT}|g" "$MOCK_LIB_DIR/traefik.yml" > "$WORKDIR/traefik.yml"
 
