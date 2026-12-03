@@ -967,6 +967,8 @@ Equivalent to
 make run_local
 ```
 
+Each release is also published as an image, `ghcr.io/maxlerebourg/crowdsec-bouncer-traefik-plugin:<version>`, that only holds the source of the plugin. Mounted at `plugins-local/src/github.com/maxlerebourg/crowdsec-bouncer-traefik-plugin`, it lets Traefik load the plugin in local mode without downloading it from the catalog. The [Kubernetes example](https://github.com/maxlerebourg/crowdsec-bouncer-traefik-plugin/blob/main/examples/kubernetes/README.md) mounts it as an image volume.
+
 ### About
 
 [mathieuHa](https://github.com/mathieuHa) and [I](https://github.com/maxlerebourg) have been using Traefik since 2020 at [Primadviz](https://primadviz.com).
