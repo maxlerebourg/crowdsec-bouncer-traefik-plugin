@@ -88,6 +88,15 @@
         "image\\s*=\\s*\"(?<depName>[^\":]+):(?<currentValue>[^\"]+)\""
       ],
       "datasourceTemplate": "docker"
+    },
+    {
+      "description": "Traefik image tag in the captcha example README (image: \"traefik:tag\")",
+      "customType": "regex",
+      "managerFilePatterns": ["/^examples/captcha/README\\.md$/"],
+      "matchStrings": [
+        "image:\\s*\"(?<depName>traefik):(?<currentValue>[^\"]+)\""
+      ],
+      "datasourceTemplate": "docker"
     }
   ]
 }
