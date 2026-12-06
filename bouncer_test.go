@@ -1528,3 +1528,41 @@ func TestHandleNextServeHTTPAppsecUnknownActionFollowsFallback(t *testing.T) {
 		})
 	}
 }
+
+// AppSec gets the first appsecBodyLimit bytes of the body, with their length, and the
+// backend still gets the whole body.
+func Test_appsecQuery_buffersTheBodyOnce(t *testing.T) {
+	var appsecBody string
+	var appsecLength int64
+	appsecServer := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		appsecBody, appsecLength = string(b), r.ContentLength
+		rw.WriteHeader(http.StatusOK)
+	}))
+	defer appsecServer.Close()
+	appsecURL, _ := url.Parse(appsecServer.URL)
+	bouncer := &Bouncer{
+		appsecScheme:     appsecURL.Scheme,
+		appsecHost:       appsecURL.Host,
+		appsecPath:       "/",
+		appsecBodyLimit:  16,
+		httpAppsecClient: appsecServer.Client(),
+		log:              logger.New("ERROR", ""),
+	}
+	for _, body := range []string{"short body", "a body longer than the AppSec body limit"} {
+		req := httptest.NewRequest(http.MethodPost, "http://example.com/upload", strings.NewReader(body))
+		if _, err := appsecQuery(bouncer, "192.0.2.70", req); err != nil {
+			t.Fatal(err)
+		}
+		want := body
+		if len(want) > 16 {
+			want = want[:16]
+		}
+		if appsecBody != want || appsecLength != int64(len(want)) {
+			t.Errorf("AppSec got %q (Content-Length %d), want %q", appsecBody, appsecLength, want)
+		}
+		if forwarded, _ := io.ReadAll(req.Body); string(forwarded) != body {
+			t.Errorf("backend got %q, want %q", forwarded, body)
+		}
+	}
+}

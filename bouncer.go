@@ -897,16 +897,14 @@ func appsecQuery(bouncer *Bouncer, ip string, httpReq *http.Request) (*AppSecRes
 		}
 		req, _ = http.NewRequest(http.MethodGet, routeURL.String(), nil)
 	case bouncer.appsecBodyLimit > 0 && httpReq.Body != nil:
-		var bodyBuffer bytes.Buffer
-		limitedReader := io.LimitReader(httpReq.Body, bouncer.appsecBodyLimit)
-		teeReader := io.TeeReader(limitedReader, &bodyBuffer)
-		bodyBytes, err := io.ReadAll(teeReader)
+		bodyBytes, err := io.ReadAll(io.LimitReader(httpReq.Body, bouncer.appsecBodyLimit))
 		if err != nil {
 			return nil, fmt.Errorf("%w %w", errAppsecGetBody, err)
 		}
-		// Conserve body intact after reading it for other middlewares and service
-		httpReq.Body = io.NopCloser(io.MultiReader(&bodyBuffer, httpReq.Body))
-		req, _ = http.NewRequest(http.MethodPost, routeURL.String(), bytes.NewBuffer(bodyBytes))
+		// Conserve body intact after reading it for other middlewares and service.
+		// Both readers share the one buffer: neither writes to it.
+		httpReq.Body = io.NopCloser(io.MultiReader(bytes.NewReader(bodyBytes), httpReq.Body))
+		req, _ = http.NewRequest(http.MethodPost, routeURL.String(), bytes.NewReader(bodyBytes))
 	default:
 		req, _ = http.NewRequest(http.MethodGet, routeURL.String(), nil)
 	}
