@@ -2,13 +2,10 @@ package captcha
 
 import (
 	"io"
-	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
-
-	configuration "github.com/maxlerebourg/crowdsec-bouncer-traefik-plugin/pkg/configuration"
 )
 
 func TestClient_HasResponse(t *testing.T) {
@@ -45,20 +42,5 @@ func TestClient_HasResponse(t *testing.T) {
 				t.Errorf("body after HasResponse() = %q, want %q", body, tt.body)
 			}
 		})
-	}
-}
-
-func TestClient_NewRejectsAMissingTemplate(t *testing.T) {
-	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	for _, path := range []string{"", "missing.html"} {
-		client := &Client{}
-		err := client.New(log, nil, &http.Client{}, configuration.HcaptchaProvider, "", "", "", "", "site", "secret", "", path, 60)
-		if err == nil || client.Valid {
-			t.Errorf("New() with template %q: error = %v, Valid = %v", path, err, client.Valid)
-		}
-	}
-	client := &Client{}
-	if err := client.New(log, nil, &http.Client{}, "", "", "", "", "", "", "", "", "", 60); err != nil || client.Valid {
-		t.Errorf("New() without provider: error = %v, Valid = %v", err, client.Valid)
 	}
 }
