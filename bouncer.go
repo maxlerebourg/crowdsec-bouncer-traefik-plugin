@@ -329,7 +329,8 @@ func New(_ context.Context, next http.Handler, config *configuration.Config, nam
 			}
 		}
 		if config.StreamStartupBlock {
-			handleStreamTicker(bouncer)
+			// The LAPI query, then the cache writes.
+			waitStreamStartup(bouncer, 2*time.Duration(config.HTTPTimeoutSeconds)*time.Second)
 		} else {
 			go handleStreamTicker(bouncer)
 		}
@@ -618,15 +619,37 @@ func (bouncer *Bouncer) handleAppsecResponseServeHTTP(rw http.ResponseWriter, re
 
 func handleStreamTicker(bouncer *Bouncer) {
 	if err := handleStreamCache(bouncer); err != nil {
-		bouncer.log.Warn(fmt.Sprintf("handleStreamTicker updateFailure:%d isCrowdsecStreamHealthy:%t %s", updateFailure, isCrowdsecStreamHealthy, err.Error()))
-		if bouncer.updateMaxFailure != -1 && updateFailure >= bouncer.updateMaxFailure && isCrowdsecStreamHealthy {
-			isCrowdsecStreamHealthy = false
-			bouncer.log.Error(fmt.Sprintf("handleStreamTicker:error updateFailure:%d %s", updateFailure, err.Error()))
-		}
-		updateFailure++
+		handleStreamFailure(bouncer, err)
 	} else {
 		isCrowdsecStreamHealthy = true
 		updateFailure = 0
+	}
+}
+
+func handleStreamFailure(bouncer *Bouncer, err error) {
+	bouncer.log.Warn(fmt.Sprintf("handleStreamTicker updateFailure:%d isCrowdsecStreamHealthy:%t %s", updateFailure, isCrowdsecStreamHealthy, err.Error()))
+	if bouncer.updateMaxFailure != -1 && updateFailure >= bouncer.updateMaxFailure && isCrowdsecStreamHealthy {
+		isCrowdsecStreamHealthy = false
+		bouncer.log.Error(fmt.Sprintf("handleStreamTicker:error updateFailure:%d %s", updateFailure, err.Error()))
+	}
+	updateFailure++
+}
+
+// waitStreamStartup runs the first stream update and waits for it at most timeout.
+// Traefik builds the middlewares while it applies a configuration: a New() that never
+// returns, e.g. while Redis never answers, would keep every configuration change and
+// every router from being applied. Past the timeout, the update counts as a failure,
+// so with the default updateMaxFailure requests are blocked until an update succeeds.
+func waitStreamStartup(bouncer *Bouncer, timeout time.Duration) {
+	done := make(chan struct{})
+	go func() {
+		handleStreamTicker(bouncer)
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(timeout):
+		handleStreamFailure(bouncer, fmt.Errorf("waitStreamStartup:timeout the first stream update did not finish in %s", timeout))
 	}
 }
 
