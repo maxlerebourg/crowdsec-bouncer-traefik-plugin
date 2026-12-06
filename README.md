@@ -57,6 +57,8 @@ There are 5 operating modes (CrowdsecMode) for this plugin:
 
 The `streaming mode` is recommended for performance, decisions are updated every 60 sec by default and that's the only communication between Traefik and Crowdsec. Every request that happens hits the cache for quick decisions.
 
+> In `stream` and `alone` mode, only decisions on a single IP are enforced. Decisions on a range (scope `Range`, such as `cscli decisions add --range` or a blocklist of CIDRs) are skipped, and their count is logged at the `INFO` level. In `live` mode, LAPI matches ranges itself.
+
 The cache can be local to Traefik in memory or using a separate Redis instance.
 
 Below are Mermaid diagrams detailing how each mode works:

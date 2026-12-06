@@ -796,17 +796,30 @@ func handleStreamCache(bouncer *Bouncer) error {
 	if err != nil {
 		return fmt.Errorf("handleStreamCache:parseBody %w", err)
 	}
+	// Decisions are keyed by the canonical IP, like the client IP (ip.GetRemoteIP). A value
+	// that is not an IP, such as a Range, is skipped: it would never match a client, and
+	// it must not reach the cache, whose keys also hold the lease and the solved captchas.
 	for _, decision := range stream.Deleted {
-		if bouncer.remediationValue(decision.Type) != "" {
-			bouncer.cacheClient.Delete(decision.Value)
+		key := ip.Canonical(decision.Value)
+		if key != "" && bouncer.remediationValue(decision.Type) != "" {
+			bouncer.cacheClient.Delete(key)
 		}
 	}
+	skipped := 0
 	for _, decision := range stream.New {
+		key := ip.Canonical(decision.Value)
+		if key == "" {
+			skipped++
+			continue
+		}
 		duration, err := time.ParseDuration(decision.Duration)
 		value := bouncer.remediationValue(decision.Type)
 		if err == nil && value != "" {
-			bouncer.cacheClient.Set(decision.Value, value, int64(duration.Seconds()))
+			bouncer.cacheClient.Set(key, value, int64(duration.Seconds()))
 		}
+	}
+	if skipped > 0 {
+		bouncer.log.Info(fmt.Sprintf("handleStreamCache:skipped %d decisions whose value is not an IP, Range decisions are not enforced in stream and alone mode", skipped))
 	}
 	bouncer.log.Debug("handleStreamCache:updated")
 	isCrowdsecStreamStartup = false

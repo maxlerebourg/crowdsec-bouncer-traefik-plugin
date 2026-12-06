@@ -1584,3 +1584,50 @@ func Test_appsecQuery_dropsClientAppsecHeaders(t *testing.T) {
 		t.Errorf("headers = %v", got)
 	}
 }
+
+// Stream decisions are keyed by the canonical IP, like the client IP, and a value that is
+// not an IP never reaches the cache.
+func Test_handleStreamCacheKeysByCanonicalIP(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"deleted": [], "new": [
+			{"type": "ban", "scope": "Ip", "value": "2001:DB8::7", "duration": "1h"},
+			{"type": "ban", "scope": "Ip", "value": "::ffff:192.0.2.60", "duration": "1h"},
+			{"type": "ban", "scope": "Range", "value": "198.51.100.0/24", "duration": "1h"},
+			{"type": "ban", "scope": "Ip", "value": "192.0.2.61\r\nFLUSHALL", "duration": "1h"},
+			{"type": "ban", "scope": "Ip", "value": "192.0.2.62_captcha", "duration": "1h"}
+		]}`))
+	}))
+	defer server.Close()
+	serverURL, _ := url.Parse(server.URL)
+	log := logger.New("ERROR", "")
+	cacheClient := &cache.Client{}
+	cacheClient.New(log, false, "", nil, "", "")
+	keys := []string{"2001:db8::7", "2001:DB8::7", "192.0.2.60", "::ffff:192.0.2.60", "198.51.100.0/24", "192.0.2.61\r\nFLUSHALL", "192.0.2.62_captcha"}
+	cacheClient.Delete(cacheTimeoutKey)
+	t.Cleanup(func() {
+		cacheClient.Delete(cacheTimeoutKey)
+		for _, key := range keys {
+			cacheClient.Delete(key)
+		}
+	})
+	bouncer := &Bouncer{
+		crowdsecScheme:      serverURL.Scheme,
+		crowdsecHost:        serverURL.Host,
+		crowdsecHeader:      "X-Api-Key",
+		crowdsecStreamRoute: "/v1/decisions/stream",
+		updateInterval:      60,
+		httpClient:          server.Client(),
+		captchaClient:       &captcha.Client{},
+		cacheClient:         cacheClient,
+		log:                 log,
+	}
+	if err := handleStreamCache(bouncer); err != nil {
+		t.Fatalf("handleStreamCache() error = %v", err)
+	}
+	for i, key := range keys {
+		_, err := cacheClient.Get(key)
+		if cached := err == nil; cached != (i == 0 || i == 2) {
+			t.Errorf("key %q cached = %v", key, cached)
+		}
+	}
+}
