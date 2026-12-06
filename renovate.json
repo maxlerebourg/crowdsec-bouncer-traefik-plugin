@@ -39,11 +39,12 @@
       "datasourceTemplate": "github-tags"
     },
     {
-      "description": "Plugin self-pin in the Traefik Helm values (version: \"vX\")",
+      "description": "Plugin self-pin in the Traefik Helm values (version: \"vX\", or the plugin image tag)",
       "customType": "regex",
-      "managerFilePatterns": ["/^examples/kubernetes/traefik/values\\.ya?ml$/"],
+      "managerFilePatterns": ["/^examples/kubernetes/traefik/values(-oci)?\\.ya?ml$/"],
       "matchStrings": [
-        "version:\\s*\"(?<currentValue>v[0-9]+\\.[0-9]+\\.[0-9]+)\""
+        "version:\\s*\"(?<currentValue>v[0-9]+\\.[0-9]+\\.[0-9]+)\"",
+        "crowdsec-bouncer-traefik-plugin:(?<currentValue>v[0-9]+\\.[0-9]+\\.[0-9]+)"
       ],
       "depNameTemplate": "maxlerebourg/crowdsec-bouncer-traefik-plugin",
       "datasourceTemplate": "github-tags"

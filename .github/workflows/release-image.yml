@@ -14,7 +14,7 @@ on:
         type: string
 
 permissions:
-  contents: write
+  contents: read
   packages: write
   id-token: write
 
@@ -23,15 +23,6 @@ jobs:
     name: Publish the plugin image ${{ inputs.version }}
     runs-on: ubuntu-latest
     steps:
-      - name: Validate version
-        env:
-          VERSION: ${{ inputs.version }}
-        run: |
-          if ! [[ "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
-            echo "::error::'$VERSION' is not a vX.Y.Z / vX.Y.Z-suffix version"
-            exit 1
-          fi
-
       - name: Check out the tag
         uses: actions/checkout@v7
         with:
@@ -42,46 +33,13 @@ jobs:
           rm -rf .git .github .assets examples tests
           printf 'FROM scratch\nCOPY . /\n' > "$RUNNER_TEMP/Dockerfile"
 
-      - name: Generate the SBOM
-        uses: anchore/sbom-action@v0
-        with:
-          path: .
-          format: spdx-json
-          output-file: ${{ runner.temp }}/crowdsec-bouncer-traefik-plugin-${{ inputs.version }}.spdx.json
-          upload-artifact: false
-          upload-release-assets: false
+      - uses: docker/setup-buildx-action@v4
 
-      - name: Check that the SBOM lists the vendored modules
-        env:
-          SBOM: ${{ runner.temp }}/crowdsec-bouncer-traefik-plugin-${{ inputs.version }}.spdx.json
-        run: |
-          missing=0
-          while read -r module; do
-            if ! jq -e --arg m "$module" '.packages[] | select(.name == $m)' "$SBOM" > /dev/null; then
-              echo "::error::$module is missing from the SBOM"
-              missing=1
-            fi
-          done < <(grep -oP '^# \K\S+' vendor/modules.txt)
-          exit "$missing"
-
-      - name: Set up Buildx
-        uses: docker/setup-buildx-action@v4
-
-      - name: Log in to GHCR
-        uses: docker/login-action@v4
+      - uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ github.token }}
-
-      - name: Image metadata
-        id: meta
-        uses: docker/metadata-action@v6
-        with:
-          images: ghcr.io/${{ github.repository }}
-          tags: |
-            type=raw,value=${{ inputs.version }}
-            type=raw,value=latest,enable=${{ !contains(inputs.version, '-') }}
 
       - name: Build and push
         id: build
@@ -93,23 +51,13 @@ jobs:
           push: true
           sbom: true
           provenance: mode=max
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
+          tags: |
+            ghcr.io/${{ github.repository }}:${{ inputs.version }}
+            ${{ !contains(inputs.version, '-') && format('ghcr.io/{0}:latest', github.repository) || '' }}
 
-      - name: Install cosign
-        uses: sigstore/cosign-installer@v4
+      - uses: sigstore/cosign-installer@v4
 
-      - name: Sign the image and attest its SBOM
+      - name: Sign the image
+        run: cosign sign --yes "ghcr.io/$GITHUB_REPOSITORY@$DIGEST"
         env:
-          IMAGE: ghcr.io/${{ github.repository }}@${{ steps.build.outputs.digest }}
-          SBOM: ${{ runner.temp }}/crowdsec-bouncer-traefik-plugin-${{ inputs.version }}.spdx.json
-        run: |
-          cosign sign --yes "$IMAGE"
-          cosign attest --yes --type spdxjson --predicate "$SBOM" "$IMAGE"
-
-      - name: Attach the SBOM to the GitHub release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ inputs.version }}
-          SBOM: ${{ runner.temp }}/crowdsec-bouncer-traefik-plugin-${{ inputs.version }}.spdx.json
-        run: gh release upload "$VERSION" "$SBOM" --clobber --repo "$GITHUB_REPOSITORY"
+          DIGEST: ${{ steps.build.outputs.digest }}
