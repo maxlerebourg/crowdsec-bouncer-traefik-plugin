@@ -796,9 +796,7 @@ func handleStreamCache(bouncer *Bouncer) error {
 	if err != nil {
 		return fmt.Errorf("handleStreamCache:parseBody %w", err)
 	}
-	// Decisions are keyed by the canonical IP, like the client IP (ip.GetRemoteIP). A value
-	// that is not an IP, such as a Range, is skipped: it would never match a client, and
-	// it must not reach the cache, whose keys also hold the lease and the solved captchas.
+	// Key decisions by canonical IP like ip.GetRemoteIP, and keep non-IP values such as Ranges out of the cache.
 	for _, decision := range stream.Deleted {
 		key := ip.Canonical(decision.Value)
 		if key != "" && bouncer.remediationValue(decision.Type) != "" {

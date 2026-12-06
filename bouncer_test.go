@@ -1585,8 +1585,6 @@ func Test_appsecQuery_dropsClientAppsecHeaders(t *testing.T) {
 	}
 }
 
-// Stream decisions are keyed by the canonical IP, like the client IP, and a value that is
-// not an IP never reaches the cache.
 func Test_handleStreamCacheKeysByCanonicalIP(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte(`{"deleted": [], "new": [
