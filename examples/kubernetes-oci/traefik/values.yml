@@ -1,0 +1,42 @@
+global:
+  checkNewVersion: false
+
+experimental:
+  localPlugins:
+    bouncer:
+      moduleName: github.com/maxlerebourg/crowdsec-bouncer-traefik-plugin
+      mountPath: /plugins-local/src/github.com/maxlerebourg/crowdsec-bouncer-traefik-plugin
+      type: localPath
+      volumeName: crowdsec-bouncer-plugin
+
+deployment:
+  additionalVolumes:
+    - name: crowdsec-bouncer-plugin
+      image:
+        reference: ghcr.io/maxlerebourg/crowdsec-bouncer-traefik-plugin:v1.8.2
+        pullPolicy: IfNotPresent
+
+volumes:
+  - name: crowdsec-bouncer-key
+    mountPath: /etc/traefik/crowdsec
+    type: secret
+
+log:
+  level: INFO
+
+accessLog:
+  enabled: true
+  format: json
+  fields:
+    headers:
+      defaultMode: drop
+      names:
+        User-Agent: keep
+
+ingressRoute:
+  dashboard:
+    enabled: true
+
+service:
+  spec:
+    externalTrafficPolicy: Local

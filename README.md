@@ -937,6 +937,8 @@ docker exec crowdsec cscli decisions remove --ip 10.0.0.10 -t captcha
 
 #### 13. Using Crowdsec and Traefik in Nomad [examples/nomad/README.md](https://github.com/maxlerebourg/crowdsec-bouncer-traefik-plugin/blob/main/examples/nomad/README.md)
 
+#### 14. Using Traefik in an air-gapped or proxied Kubernetes cluster, with the plugin as an OCI image [examples/kubernetes-oci/README.md](https://github.com/maxlerebourg/crowdsec-bouncer-traefik-plugin/blob/main/examples/kubernetes-oci/README.md)
+
 ### Local Mode
 
 Traefik also offers a developer mode that can be used for temporary testing of plugins not hosted on GitHub.
@@ -972,6 +974,16 @@ Equivalent to
 
 ```bash
 make run_local
+```
+
+Each release is also published as an image, `ghcr.io/maxlerebourg/crowdsec-bouncer-traefik-plugin:<version>`, that only holds the source of the plugin. Mounted at `plugins-local/src/github.com/maxlerebourg/crowdsec-bouncer-traefik-plugin`, it lets Traefik load the plugin in local mode without downloading it from the catalog. The [kubernetes-oci example](https://github.com/maxlerebourg/crowdsec-bouncer-traefik-plugin/blob/main/examples/kubernetes-oci/README.md) mounts it as an image volume, for air-gapped and proxied clusters.
+
+The release workflow signs the image with keyless [cosign](https://docs.sigstore.dev/cosign/). To verify it:
+
+```bash
+cosign verify ghcr.io/maxlerebourg/crowdsec-bouncer-traefik-plugin:v1.8.2 \
+  --certificate-identity-regexp '^https://github\.com/maxlerebourg/crowdsec-bouncer-traefik-plugin/\.github/workflows/release-image\.yml@refs/heads/main$' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
 ### About
