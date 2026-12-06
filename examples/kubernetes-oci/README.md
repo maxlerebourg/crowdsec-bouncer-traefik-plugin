@@ -19,20 +19,6 @@ The requirements of the [Kubernetes example](../kubernetes/README.md#requirement
 - Kubernetes 1.35 or later, where image volumes are on by default.
 - A container runtime that supports image volumes: containerd 2.1 or later, or CRI-O.
 
-#### Verify the image
-
-Keyless signatures are checked against Sigstore, which an air-gapped cluster cannot reach, so verify the image on a machine with internet access. The release workflow signs it with [cosign](https://docs.sigstore.dev/cosign/), and BuildKit attaches an SBOM and the build provenance to it.
-
-```bash
-PLUGIN=ghcr.io/maxlerebourg/crowdsec-bouncer-traefik-plugin:v1.8.2
-cosign verify "$PLUGIN" \
-  --certificate-identity-regexp '^https://github\.com/maxlerebourg/crowdsec-bouncer-traefik-plugin/\.github/workflows/release-image\.yml@refs/heads/main$' \
-  --certificate-oidc-issuer https://token.actions.githubusercontent.com
-crane digest "$PLUGIN"
-```
-
-[crane](https://github.com/google/go-containerregistry/tree/main/cmd/crane) prints the digest of the image you verified. To make sure the nodes mount that exact image, add it to the reference in `traefik/values.yml`: `ghcr.io/maxlerebourg/crowdsec-bouncer-traefik-plugin:v1.8.2@sha256:...`.
-
 #### Install
 
 Create the cluster, the bouncer key and CrowdSec as in the [Kubernetes example](../kubernetes/README.md#create-the-bouncer-key), then install Traefik with this example's values:
@@ -58,4 +44,4 @@ The first command lists the plugin's source, and the logs show `Loading plugins.
 
 #### Update the plugin
 
-Change the version, and the digest if you pinned it, in the image reference, and run `helm upgrade` again. The new reference rolls out new Traefik pods, which mount the new image. A running pod keeps the image it started with.
+Change the version in the image reference, and run `helm upgrade` again. The new reference rolls out new Traefik pods, which mount the new image. A running pod keeps the image it started with.
