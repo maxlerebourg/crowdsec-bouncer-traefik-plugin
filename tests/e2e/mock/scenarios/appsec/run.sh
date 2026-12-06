@@ -43,6 +43,9 @@ body() {
   echo "[$SCENARIO] request http2 that send no body GET (AppSec 200)"
   assert_status "http://127.0.0.1:${WEB_PORT}/foo" 200 -H "X-Forwarded-For: 1.2.3.4" --http2-prior-knowledge -H "Content-Length:"
 
+  echo "[$SCENARIO] request http2 that send unreadable body GET is forwarded headers-only (AppSec 200)"
+  assert_status "http://127.0.0.1:${WEB_PORT}/foo" 200 -H "X-Forwarded-For: 1.2.3.4" --http2-prior-knowledge -H "Content-Length:" -X GET -d "action=ban"
+
   echo "[$SCENARIO] request http2 that send empty body POST without Content-Length (AppSec 200)"
   assert_status "http://127.0.0.1:${WEB_PORT}/foo" 200 -H "X-Forwarded-For: 1.2.3.4" --http2-prior-knowledge -H "Content-Length:" -H "Content-Type: binary/octet-stream" -X POST -d ""
 
