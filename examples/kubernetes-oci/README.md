@@ -21,7 +21,7 @@ The requirements of the [Kubernetes example](../kubernetes/README.md#requirement
 
 #### Verify the image
 
-Keyless signatures are checked against Sigstore, which an air-gapped cluster cannot reach, so verify the image on a machine with internet access, before you copy it. The release workflow signs it with [cosign](https://docs.sigstore.dev/cosign/), and BuildKit attaches an SBOM and the build provenance to it.
+Keyless signatures are checked against Sigstore, which an air-gapped cluster cannot reach, so verify the image on a machine with internet access. The release workflow signs it with [cosign](https://docs.sigstore.dev/cosign/), and BuildKit attaches an SBOM and the build provenance to it.
 
 ```bash
 PLUGIN=ghcr.io/maxlerebourg/crowdsec-bouncer-traefik-plugin:v1.8.2
@@ -32,36 +32,6 @@ crane digest "$PLUGIN"
 ```
 
 [crane](https://github.com/google/go-containerregistry/tree/main/cmd/crane) prints the digest of the image you verified. To make sure the nodes mount that exact image, add it to the reference in `traefik/values.yml`: `ghcr.io/maxlerebourg/crowdsec-bouncer-traefik-plugin:v1.8.2@sha256:...`.
-
-#### Make the image available to the nodes
-
-Either copy it into your registry:
-
-```bash
-crane copy "$PLUGIN" registry.example.internal/maxlerebourg/crowdsec-bouncer-traefik-plugin:v1.8.2
-```
-
-`crane copy` keeps the digest and every platform of the image. Then set `deployment.additionalVolumes[0].image.reference` in `traefik/values.yml` to the copy.
-
-Or let the nodes pull `ghcr.io` through a registry proxy, such as a pull-through cache of Harbor, Nexus or Zot. With containerd, declare the proxy in `/etc/containerd/certs.d/ghcr.io/hosts.toml` on each node, and keep the reference unchanged:
-
-```toml
-server = "https://ghcr.io"
-
-[host."https://registry-proxy.example.internal"]
-  capabilities = ["pull", "resolve"]
-```
-
-containerd only reads these files when its configuration sets the directory, which it does not by default:
-
-```toml
-[plugins."io.containerd.cri.v1.images".registry]
-  config_path = "/etc/containerd/certs.d"
-```
-
-See the [containerd documentation](https://github.com/containerd/containerd/blob/main/docs/hosts.md) for the authentication and TLS options. On k3s and RKE2, declare the proxy as a mirror of `ghcr.io` in `registries.yaml` instead.
-
-The Traefik and CrowdSec images, and the Helm charts, come from the internet too: mirror them the same way, and point the charts to your registry, for instance with `global.imageRegistry` in the Traefik chart. The CrowdSec agent also downloads its collections from the CrowdSec Hub when it starts, which an air-gapped cluster needs to provide another way.
 
 #### Install
 
