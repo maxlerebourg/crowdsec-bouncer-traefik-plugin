@@ -11,16 +11,12 @@ import (
 	configuration "github.com/maxlerebourg/crowdsec-bouncer-traefik-plugin/pkg/configuration"
 )
 
-// A first stream update that never finishes, here on a Redis that accepts connections and
-// never answers, must not keep New() from returning: Traefik builds the middlewares while it
-// applies a configuration. The update counts as a failure, so requests are blocked.
 func TestNewDoesNotWaitForeverForTheFirstStreamUpdate(t *testing.T) {
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The connections stay open until the test binary exits: the stuck update keeps waiting
-	// instead of failing later and changing the stream health of the tests that follow.
+	// Never close the connections, so the stuck update cannot fail later and change the stream health of other tests.
 	go func() {
 		for {
 			conn, err := listener.Accept()

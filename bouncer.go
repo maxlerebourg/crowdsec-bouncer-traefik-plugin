@@ -329,7 +329,7 @@ func New(_ context.Context, next http.Handler, config *configuration.Config, nam
 			}
 		}
 		if config.StreamStartupBlock {
-			// The LAPI query, then the cache writes.
+			// Twice the HTTP timeout: the LAPI query, then the cache writes.
 			waitStreamStartup(bouncer, 2*time.Duration(config.HTTPTimeoutSeconds)*time.Second)
 		} else {
 			go handleStreamTicker(bouncer)
@@ -635,11 +635,7 @@ func handleStreamFailure(bouncer *Bouncer, err error) {
 	updateFailure++
 }
 
-// waitStreamStartup runs the first stream update and waits for it at most timeout.
-// Traefik builds the middlewares while it applies a configuration: a New() that never
-// returns, e.g. while Redis never answers, would keep every configuration change and
-// every router from being applied. Past the timeout, the update counts as a failure,
-// so with the default updateMaxFailure requests are blocked until an update succeeds.
+// waitStreamStartup waits at most timeout for the first stream update, so that a stuck Crowdsec or Redis cannot hold up Traefik's configuration.
 func waitStreamStartup(bouncer *Bouncer, timeout time.Duration) {
 	done := make(chan struct{})
 	go func() {
