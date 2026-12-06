@@ -475,6 +475,7 @@ func (bouncer *Bouncer) handleBanStatusServeHTTP(rw http.ResponseWriter, req *ht
 		rw.Header().Set(bouncer.remediationCustomHeader, configuration.ActionBan)
 	}
 	rw.Header().Set("Content-Type", bouncer.banTemplateContentType)
+	rw.Header().Set("Cache-Control", configuration.NoStore)
 	rw.WriteHeader(statusCode)
 	if bouncer.banTemplate == nil || req.Method == http.MethodHead {
 		return
@@ -591,6 +592,8 @@ func (bouncer *Bouncer) handleAppsecResponseServeHTTP(rw http.ResponseWriter, re
 		atomic.AddInt64(&blockedRequests, 1)
 	}
 
+	// The challenge's own headers, set by CrowdSec, may replace this one.
+	rw.Header().Set("Cache-Control", configuration.NoStore)
 	for name, values := range decision.UserHeaders {
 		rw.Header().Del(name)
 		for _, value := range values {

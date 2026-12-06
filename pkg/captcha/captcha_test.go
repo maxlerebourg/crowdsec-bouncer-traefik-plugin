@@ -2,10 +2,13 @@ package captcha
 
 import (
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	configuration "github.com/maxlerebourg/crowdsec-bouncer-traefik-plugin/pkg/configuration"
 )
 
 func TestClient_HasResponse(t *testing.T) {
@@ -42,5 +45,27 @@ func TestClient_HasResponse(t *testing.T) {
 				t.Errorf("body after HasResponse() = %q, want %q", body, tt.body)
 			}
 		})
+	}
+}
+
+func TestClient_ResponsesAreNotCacheable(t *testing.T) {
+	tmpl, contentType, err := configuration.GetTemplate("../../captcha.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := &Client{
+		infoProvider:        infoProviders[configuration.HcaptchaProvider],
+		template:            tmpl,
+		templateContentType: contentType,
+		log:                 slog.New(slog.NewTextHandler(io.Discard, nil)),
+	}
+	page := httptest.NewRecorder()
+	client.ServeHTTP(page, httptest.NewRequest(http.MethodGet, "/page", nil), "192.0.2.1")
+	solved := httptest.NewRecorder()
+	client.ServeSolved(solved, httptest.NewRequest(http.MethodPost, "/page", nil))
+	for name, rw := range map[string]*httptest.ResponseRecorder{"captcha page": page, "solved redirect": solved} {
+		if got := rw.Header().Get("Cache-Control"); got != configuration.NoStore {
+			t.Errorf("%s: Cache-Control = %q", name, got)
+		}
 	}
 }

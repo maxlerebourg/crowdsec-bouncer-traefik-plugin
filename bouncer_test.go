@@ -1584,3 +1584,26 @@ func Test_appsecQuery_dropsClientAppsecHeaders(t *testing.T) {
 		t.Errorf("headers = %v", got)
 	}
 }
+
+// The pages the plugin answers with depend on the client: no shared cache may store them.
+func TestRemediationResponsesAreNotCacheable(t *testing.T) {
+	bouncer := &Bouncer{remediationStatusCode: http.StatusForbidden, log: logger.New("ERROR", "")}
+	ban := httptest.NewRecorder()
+	bouncer.handleBanServeHTTP(ban, httptest.NewRequest(http.MethodGet, "/", nil), "192.0.2.90", configuration.ReasonLAPI)
+	challenge := httptest.NewRecorder()
+	bouncer.handleAppsecResponseServeHTTP(challenge, httptest.NewRequest(http.MethodGet, "/", nil),
+		&AppSecResponse{Action: configuration.ActionChallenge, HTTPStatus: http.StatusOK, UserBodyContent: "challenge"})
+	for name, rw := range map[string]*httptest.ResponseRecorder{"ban": ban, "challenge": challenge} {
+		if got := rw.Header().Get("Cache-Control"); got != configuration.NoStore {
+			t.Errorf("%s: Cache-Control = %q", name, got)
+		}
+	}
+	own := httptest.NewRecorder()
+	bouncer.handleAppsecResponseServeHTTP(own, httptest.NewRequest(http.MethodGet, "/", nil), &AppSecResponse{
+		Action: configuration.ActionChallenge, HTTPStatus: http.StatusOK, UserBodyContent: "challenge",
+		UserHeaders: map[string][]string{"Cache-Control": {"no-cache"}},
+	})
+	if got := own.Header().Values("Cache-Control"); len(got) != 1 || got[0] != "no-cache" {
+		t.Errorf("challenge with its own Cache-Control: %q", got)
+	}
+}
