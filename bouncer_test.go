@@ -278,7 +278,6 @@ func Test_remediationFallback(t *testing.T) {
 	}
 }
 
-// nextRecorder is a next handler that records whether it was called.
 type nextRecorder struct {
 	called bool
 }
@@ -287,8 +286,6 @@ func (n *nextRecorder) ServeHTTP(_ http.ResponseWriter, _ *http.Request) {
 	n.called = true
 }
 
-// The cache is shared by every middleware: what one middleware caches for an IP must not
-// depend on its captcha provider or remediationFallback.
 func TestLiveCacheIsSharedByMiddlewaresWithDifferentSettings(t *testing.T) {
 	lapi := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte(`[{"type": "captcha", "scope": "Ip", "value": "192.0.2.40", "duration": "1h"}]`))
@@ -349,8 +346,6 @@ func TestLiveCacheIsSharedByMiddlewaresWithDifferentSettings(t *testing.T) {
 	}
 }
 
-// LAPI streams the decisions and deletions of each type separately: the cache keeps the
-// strongest decision of an IP, and a deletion only clears the decision it names.
 func Test_handleStreamCacheKeepsTheStrongestDecision(t *testing.T) {
 	decision := func(decisionType, duration string) string {
 		return `{"type": "` + decisionType + `", "scope": "Ip", "value": "192.0.2.50", "duration": "` + duration + `"}`

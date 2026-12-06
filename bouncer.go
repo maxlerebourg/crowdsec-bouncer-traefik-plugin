@@ -711,10 +711,7 @@ func handleNoStreamCache(bouncer *Bouncer, remoteIP string) (string, error) {
 	return value, errors.New("handleNoStreamCache:banned")
 }
 
-// decisionValue returns the value cached for a decision type, or "" for none.
-// It must not depend on the middleware's settings: the cache is shared by every
-// middleware, and each one applies its own captcha provider and remediationFallback
-// when it serves a request (see remediation).
+// decisionValue returns the value cached for a decision type, or "" for none; the cache is shared, so it must not depend on this middleware's settings.
 func (bouncer *Bouncer) decisionValue(decisionType string) string {
 	switch decisionType {
 	case configuration.ActionAllow:
@@ -741,8 +738,7 @@ func valueRank(value string) int {
 	return 0
 }
 
-// remediation returns what this middleware does for a cached value:
-// cache.BannedValue, cache.CaptchaValue or cache.NoBannedValue.
+// remediation returns what this middleware does for a cached value: cache.BannedValue, cache.CaptchaValue or cache.NoBannedValue.
 func (bouncer *Bouncer) remediation(value string) string {
 	switch value {
 	case cache.NoBannedValue:
@@ -833,9 +829,7 @@ func handleStreamCache(bouncer *Bouncer) error {
 	if err != nil {
 		return fmt.Errorf("handleStreamCache:parseBody %w", err)
 	}
-	// The cache keeps one decision per IP, the strongest (see valueRank). LAPI streams the
-	// decisions and deletions of each type separately, so a captcha must neither replace
-	// nor, when it ends, delete a ban on the same IP. A ban needs no lookup: it always wins.
+	// LAPI streams each decision type separately: keep the strongest per IP, and clear it only on its own deletion.
 	for _, decision := range stream.Deleted {
 		value := bouncer.decisionValue(decision.Type)
 		if value == "" {
