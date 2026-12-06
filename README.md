@@ -978,6 +978,14 @@ make run_local
 
 Each release is also published as an image, `ghcr.io/maxlerebourg/crowdsec-bouncer-traefik-plugin:<version>`, that only holds the source of the plugin. Mounted at `plugins-local/src/github.com/maxlerebourg/crowdsec-bouncer-traefik-plugin`, it lets Traefik load the plugin in local mode without downloading it from the catalog. The [kubernetes-oci example](https://github.com/maxlerebourg/crowdsec-bouncer-traefik-plugin/blob/main/examples/kubernetes-oci/README.md) mounts it as an image volume, for air-gapped and proxied clusters.
 
+The release workflow signs the image with keyless [cosign](https://docs.sigstore.dev/cosign/). To verify it:
+
+```bash
+cosign verify ghcr.io/maxlerebourg/crowdsec-bouncer-traefik-plugin:v1.8.2 \
+  --certificate-identity-regexp '^https://github\.com/maxlerebourg/crowdsec-bouncer-traefik-plugin/\.github/workflows/release-image\.yml@refs/heads/main$' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+```
+
 ### About
 
 [mathieuHa](https://github.com/mathieuHa) and [I](https://github.com/maxlerebourg) have been using Traefik since 2020 at [Primadviz](https://primadviz.com).
