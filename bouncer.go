@@ -28,6 +28,7 @@ import (
 )
 
 const (
+	crowdsecAppsecHeaderPrefix      = "X-Crowdsec-Appsec-"
 	crowdsecAppsecIPHeader          = "X-Crowdsec-Appsec-Ip"
 	crowdsecAppsecURIHeader         = "X-Crowdsec-Appsec-Uri"
 	crowdsecAppsecHostHeader        = "X-Crowdsec-Appsec-Host"
@@ -912,6 +913,11 @@ func appsecQuery(bouncer *Bouncer, ip string, httpReq *http.Request) (*AppSecRes
 	}
 
 	for key, headers := range httpReq.Header {
+		// The X-Crowdsec-Appsec-* headers are the protocol between the bouncer and AppSec:
+		// a client must not set any of them, such as the transaction id of AppSec's logs.
+		if strings.HasPrefix(http.CanonicalHeaderKey(key), crowdsecAppsecHeaderPrefix) {
+			continue
+		}
 		for _, value := range headers {
 			req.Header.Add(key, value)
 		}
