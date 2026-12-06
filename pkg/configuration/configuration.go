@@ -48,6 +48,9 @@ const (
 	ActionIgnore      = "ignore"
 )
 
+// NoStore is the Cache-Control of the plugin's pages, which depend on the client and must not be shared.
+const NoStore = "no-store, private"
+
 // Config the plugin configuration.
 type Config struct {
 	Enabled                                    bool     `json:"enabled,omitempty"`
