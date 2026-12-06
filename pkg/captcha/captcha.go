@@ -133,10 +133,7 @@ func (c *Client) ServeSolved(rw http.ResponseWriter, r *http.Request) {
 	http.Redirect(rw, r, localURL(r.URL), http.StatusFound)
 }
 
-// localURL returns the path and query of u as a redirect target on the same host.
-// Leading slashes and backslashes are collapsed so that a path like //evil.example/
-// cannot become a protocol-relative redirect, and an absolute request URI cannot
-// redirect to its own host.
+// localURL returns the path and query of u, with leading slashes collapsed, so the redirect stays on this host.
 func localURL(u *url.URL) string {
 	target := "/" + strings.TrimLeft(u.EscapedPath(), `/\`)
 	if u.RawQuery != "" {
@@ -145,16 +142,12 @@ func localURL(u *url.URL) string {
 	return target
 }
 
-// HasResponse reports whether the request is a captcha form submission.
-// Only bodies of known length are read, so a solved client's uploads are not buffered.
+// HasResponse reports whether the request is a captcha form submission, reading only bodies of known length so uploads are not buffered.
 func (c *Client) HasResponse(r *http.Request) bool {
 	return r.ContentLength > 0 && c.formResponse(r) != ""
 }
 
-// formResponse returns the captcha response field of an urlencoded POST body of at most
-// responseFormLimit bytes, and puts the body back for the next handler.
-// It never parses multipart bodies: Traefik hands middlewares a copy of the request, so
-// net/http would not remove the temporary files of a form parsed here.
+// formResponse reads the captcha response from a small urlencoded body only: a multipart form parsed here would leave its temp files behind.
 func (c *Client) formResponse(r *http.Request) string {
 	if r.Method != http.MethodPost || r.Body == nil || r.ContentLength == 0 || r.ContentLength > responseFormLimit {
 		return ""
