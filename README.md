@@ -515,8 +515,9 @@ make run
   - default: `ban`, expected values are: `ban`, `captcha`, `ignore`
   - Remediation applied for a LAPI decision whose type is neither `ban` nor `captcha`, such as a custom type set by a CrowdSec profile, and for an AppSec action other than `allow`, `ban`, `captcha` and `challenge`, such as one set by `SetRemediation()` in an AppSec hook.
   - A `captcha` decision or AppSec action is handled the same way when `CaptchaProvider` is not set.
-  - `ignore` skips such decisions: they do not block the IP, and in `stream` mode their deletion does not clear another decision on the same IP. `captcha` bans instead when `CaptchaProvider` is not set.
-  - In `live` and `none` mode, when an IP has several decisions, a ban wins over a captcha after this fallback is applied. In `stream` mode the cache keeps one remediation per IP, so the last decision received wins.
+  - `ignore` lets such requests through. `captcha` bans instead when `CaptchaProvider` is not set.
+  - The fallback is applied when a request is served, so middlewares with different `CaptchaProvider` or `RemediationFallback` settings can share the cache: each one applies its own.
+  - When an IP has several decisions, the cache keeps one: a ban wins over a captcha, which wins over a decision of another type. In `stream` mode, a deletion only clears the IP when it names that decision. A weaker decision received while a stronger one is active is not kept, so it is not enforced after the stronger one ends.
 - CrowdsecCapiMachineId
   - string
   - Used only in `alone` mode, login for Crowdsec CAPI

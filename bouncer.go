@@ -513,15 +513,19 @@ func (bouncer *Bouncer) handleCaptchaServeHTTP(rw http.ResponseWriter, req *http
 	return true
 }
 
-func (bouncer *Bouncer) handleRemediationServeHTTP(rw http.ResponseWriter, req *http.Request, remoteIP, remediation string) {
-	bouncer.log.Debug(fmt.Sprintf("handleRemediationServeHTTP ip:%s remediation:%s", remoteIP, remediation))
-	if remediation == cache.CaptchaValue && bouncer.captchaClient.Valid && req.Method != http.MethodHead {
+func (bouncer *Bouncer) handleRemediationServeHTTP(rw http.ResponseWriter, req *http.Request, remoteIP, value string) {
+	remediation := bouncer.remediation(value)
+	bouncer.log.Debug(fmt.Sprintf("handleRemediationServeHTTP ip:%s value:%s remediation:%s", remoteIP, value, remediation))
+	switch {
+	case remediation == cache.NoBannedValue:
+		bouncer.handleNextServeHTTP(rw, req, remoteIP)
+	case remediation == cache.CaptchaValue && req.Method != http.MethodHead:
 		if !bouncer.handleCaptchaServeHTTP(rw, req, remoteIP) {
 			bouncer.handleNextServeHTTP(rw, req, remoteIP)
 		}
-		return
+	default:
+		bouncer.handleBanServeHTTP(rw, req, remoteIP, configuration.ReasonLAPI)
 	}
-	bouncer.handleBanServeHTTP(rw, req, remoteIP, configuration.ReasonLAPI)
 }
 
 func (bouncer *Bouncer) handleNextServeHTTP(rw http.ResponseWriter, req *http.Request, remoteIP string) {
@@ -560,11 +564,11 @@ func (bouncer *Bouncer) handleAppsecDecisionServeHTTP(rw http.ResponseWriter, re
 		return true
 	}
 	// Unknown actions, set by SetRemediation() in an AppSec hook, follow remediationFallback like LAPI decisions.
-	remediation := bouncer.remediationValue(decision.Action)
+	remediation := bouncer.remediation(bouncer.decisionValue(decision.Action))
 	switch {
-	case remediation == "":
+	case remediation == cache.NoBannedValue:
 		return false
-	case remediation == cache.CaptchaValue && bouncer.captchaClient.Valid && req.Method != http.MethodHead:
+	case remediation == cache.CaptchaValue && req.Method != http.MethodHead:
 		return bouncer.handleCaptchaServeHTTP(rw, req, remoteIP)
 	case decision.HTTPStatus >= http.StatusOK && decision.HTTPStatus <= 599:
 		// An AppSec ban with http_status set by SetReturnCode(), response with it.
@@ -680,13 +684,8 @@ func handleNoStreamCache(bouncer *Bouncer, remoteIP string) (string, error) {
 	var decision Decision
 	value := ""
 	for _, d := range decisions {
-		remediation := bouncer.remediationValue(d.Type)
-		if remediation == "" {
-			continue
-		}
-		decision, value = d, remediation
-		if value == cache.BannedValue {
-			break
+		if v := bouncer.decisionValue(d.Type); valueRank(v) > valueRank(value) {
+			decision, value = d, v
 		}
 	}
 	if value == "" {
@@ -704,24 +703,62 @@ func handleNoStreamCache(bouncer *Bouncer, remoteIP string) (string, error) {
 		if bouncer.defaultDecisionTimeout < durationSecond {
 			durationSecond = bouncer.defaultDecisionTimeout
 		}
-		bouncer.cacheClient.Set(remoteIP, value, durationSecond)
+		// A TTL <= 0 never expires in the local cache.
+		if durationSecond > 0 {
+			bouncer.cacheClient.Set(remoteIP, value, durationSecond)
+		}
 	}
 	return value, errors.New("handleNoStreamCache:banned")
 }
 
-func (bouncer *Bouncer) remediationValue(decisionType string) string {
-	switch {
-	case decisionType == configuration.ActionAllow:
+// decisionValue returns the value cached for a decision type, or "" for none.
+// It must not depend on the middleware's settings: the cache is shared by every
+// middleware, and each one applies its own captcha provider and remediationFallback
+// when it serves a request (see remediation).
+func (bouncer *Bouncer) decisionValue(decisionType string) string {
+	switch decisionType {
+	case configuration.ActionAllow:
 		return ""
-	case decisionType == configuration.ActionBan:
+	case configuration.ActionBan:
 		return cache.BannedValue
-	case decisionType == configuration.ActionCaptcha && bouncer.captchaClient.Valid:
+	case configuration.ActionCaptcha:
 		return cache.CaptchaValue
 	}
-	bouncer.log.Info(fmt.Sprintf("remediationValue:unknownType type:%s fallback:%s", decisionType, bouncer.remediationFallback))
+	bouncer.log.Info("decisionValue:unknownType type:" + decisionType)
+	return cache.UnknownValue
+}
+
+// valueRank orders the decisions kept for an IP: ban, then captcha, then other types.
+func valueRank(value string) int {
+	switch value {
+	case cache.BannedValue:
+		return 3
+	case cache.CaptchaValue:
+		return 2
+	case cache.UnknownValue:
+		return 1
+	}
+	return 0
+}
+
+// remediation returns what this middleware does for a cached value:
+// cache.BannedValue, cache.CaptchaValue or cache.NoBannedValue.
+func (bouncer *Bouncer) remediation(value string) string {
+	switch value {
+	case cache.NoBannedValue:
+		return cache.NoBannedValue
+	case cache.CaptchaValue:
+		if bouncer.captchaClient.Valid {
+			return cache.CaptchaValue
+		}
+	case cache.UnknownValue:
+	default:
+		return cache.BannedValue
+	}
+	bouncer.log.Debug(fmt.Sprintf("remediation value:%s fallback:%s", value, bouncer.remediationFallback))
 	switch {
 	case bouncer.remediationFallback == configuration.ActionIgnore:
-		return ""
+		return cache.NoBannedValue
 	case bouncer.remediationFallback == configuration.ActionCaptcha && bouncer.captchaClient.Valid:
 		return cache.CaptchaValue
 	default:
@@ -796,17 +833,34 @@ func handleStreamCache(bouncer *Bouncer) error {
 	if err != nil {
 		return fmt.Errorf("handleStreamCache:parseBody %w", err)
 	}
+	// The cache keeps one decision per IP, the strongest (see valueRank). LAPI streams the
+	// decisions and deletions of each type separately, so a captcha must neither replace
+	// nor, when it ends, delete a ban on the same IP. A ban needs no lookup: it always wins.
 	for _, decision := range stream.Deleted {
-		if bouncer.remediationValue(decision.Type) != "" {
-			bouncer.cacheClient.Delete(decision.Value)
+		value := bouncer.decisionValue(decision.Type)
+		if value == "" {
+			continue
 		}
+		if value != cache.BannedValue {
+			if cached, err := bouncer.cacheClient.Get(decision.Value); err != nil || cached != value {
+				continue
+			}
+		}
+		bouncer.cacheClient.Delete(decision.Value)
 	}
 	for _, decision := range stream.New {
+		value := bouncer.decisionValue(decision.Type)
 		duration, err := time.ParseDuration(decision.Duration)
-		value := bouncer.remediationValue(decision.Type)
-		if err == nil && value != "" {
-			bouncer.cacheClient.Set(decision.Value, value, int64(duration.Seconds()))
+		// A TTL <= 0 never expires in the local cache.
+		if err != nil || value == "" || int64(duration.Seconds()) <= 0 {
+			continue
 		}
+		if value != cache.BannedValue {
+			if cached, err := bouncer.cacheClient.Get(decision.Value); err == nil && valueRank(cached) > valueRank(value) {
+				continue
+			}
+		}
+		bouncer.cacheClient.Set(decision.Value, value, int64(duration.Seconds()))
 	}
 	bouncer.log.Debug("handleStreamCache:updated")
 	isCrowdsecStreamStartup = false
