@@ -55,7 +55,7 @@ jobs:
             ghcr.io/${{ github.repository }}:${{ inputs.version }}
             ${{ !contains(inputs.version, '-') && format('ghcr.io/{0}:latest', github.repository) || '' }}
 
-      - uses: sigstore/cosign-installer@v4
+      - uses: sigstore/cosign-installer@v4.1.4
 
       - name: Sign the image
         run: cosign sign --yes "ghcr.io/$GITHUB_REPOSITORY@$DIGEST"
