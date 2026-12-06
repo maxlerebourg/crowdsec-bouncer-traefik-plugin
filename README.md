@@ -981,7 +981,7 @@ Each release is also published as an image, `ghcr.io/maxlerebourg/crowdsec-bounc
 The release workflow signs the image with keyless [cosign](https://docs.sigstore.dev/cosign/). To verify it:
 
 ```bash
-cosign verify ghcr.io/maxlerebourg/crowdsec-bouncer-traefik-plugin:v1.8.2 \
+cosign verify ghcr.io/maxlerebourg/crowdsec-bouncer-traefik-plugin:v1.8.3 \
   --certificate-identity-regexp '^https://github\.com/maxlerebourg/crowdsec-bouncer-traefik-plugin/\.github/workflows/release-image\.yml@refs/heads/main$' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
