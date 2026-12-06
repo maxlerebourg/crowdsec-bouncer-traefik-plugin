@@ -1528,3 +1528,40 @@ func TestHandleNextServeHTTPAppsecUnknownActionFollowsFallback(t *testing.T) {
 		})
 	}
 }
+
+// The X-Crowdsec-Appsec-* headers are set by the bouncer only: a client cannot add one,
+// such as the transaction id AppSec uses in its logs.
+func Test_appsecQuery_dropsClientAppsecHeaders(t *testing.T) {
+	var got http.Header
+	appsecServer := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		got = r.Header.Clone()
+		rw.WriteHeader(http.StatusOK)
+	}))
+	defer appsecServer.Close()
+	appsecURL, _ := url.Parse(appsecServer.URL)
+	bouncer := &Bouncer{
+		appsecScheme:     appsecURL.Scheme,
+		appsecHost:       appsecURL.Host,
+		appsecPath:       "/",
+		appsecKey:        "appsec-key",
+		httpAppsecClient: appsecServer.Client(),
+		log:              logger.New("ERROR", ""),
+	}
+	req := httptest.NewRequest(http.MethodGet, "http://example.com/page", nil)
+	req.Header.Set("X-Crowdsec-Appsec-Transaction-Id", "client-chosen")
+	req.Header.Set("X-Crowdsec-Appsec-Ip", "198.51.100.1")
+	req.Header["x-crowdsec-appsec-custom"] = []string{"client-chosen"}
+	req.Header.Set("X-Custom", "kept")
+	if _, err := appsecQuery(bouncer, "192.0.2.80", req); err != nil {
+		t.Fatal(err)
+	}
+	if got.Get("X-Crowdsec-Appsec-Transaction-Id") != "" || got.Get("X-Crowdsec-Appsec-Custom") != "" {
+		t.Errorf("client AppSec headers forwarded: %v", got)
+	}
+	if got.Values("X-Crowdsec-Appsec-Ip")[0] != "192.0.2.80" || len(got.Values("X-Crowdsec-Appsec-Ip")) != 1 {
+		t.Errorf("X-Crowdsec-Appsec-Ip = %q", got.Values("X-Crowdsec-Appsec-Ip"))
+	}
+	if got.Get("X-Crowdsec-Appsec-Api-Key") != "appsec-key" || got.Get("X-Custom") != "kept" {
+		t.Errorf("headers = %v", got)
+	}
+}
