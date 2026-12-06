@@ -48,8 +48,7 @@ const (
 	ActionIgnore      = "ignore"
 )
 
-// NoStore is the Cache-Control of the pages the plugin answers with: they depend on the client's
-// IP and headers, so no shared cache may store them for other clients.
+// NoStore is the Cache-Control of the plugin's pages, which depend on the client and must not be shared.
 const NoStore = "no-store, private"
 
 // Config the plugin configuration.
