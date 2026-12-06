@@ -41,7 +41,10 @@
     {
       "description": "Plugin self-pin in the Traefik Helm values (version: \"vX\", or the plugin image tag)",
       "customType": "regex",
-      "managerFilePatterns": ["/^examples/kubernetes/traefik/values(-oci)?\\.ya?ml$/"],
+      "managerFilePatterns": [
+        "/^examples/kubernetes(-oci)?/traefik/values\\.ya?ml$/",
+        "/^examples/kubernetes-oci/README\\.md$/"
+      ],
       "matchStrings": [
         "version:\\s*\"(?<currentValue>v[0-9]+\\.[0-9]+\\.[0-9]+)\"",
         "crowdsec-bouncer-traefik-plugin:(?<currentValue>v[0-9]+\\.[0-9]+\\.[0-9]+)"
@@ -52,7 +55,7 @@
     {
       "description": "Traefik Helm chart version in the Kubernetes example (helm upgrade ... traefik/traefik --version X)",
       "customType": "regex",
-      "managerFilePatterns": ["/^examples/kubernetes/README\\.md$/"],
+      "managerFilePatterns": ["/^examples/kubernetes(-oci)?/README\\.md$/"],
       "matchStrings": [
         "traefik/traefik --version (?<currentValue>[0-9]+\\.[0-9]+\\.[0-9]+)"
       ],

@@ -1,3 +1,6 @@
+global:
+  checkNewVersion: false
+
 experimental:
   localPlugins:
     bouncer:
