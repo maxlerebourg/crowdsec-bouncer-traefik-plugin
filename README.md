@@ -499,7 +499,7 @@ make run
   - bool
   - default: true
   - Used only in `stream` and `alone` mode, controls whether the initial stream update runs synchronously or asynchronously during plugin initialization
-  - When `true`, plugin initialization waits for the first stream update before serving traffic, at most twice `HTTPTimeoutSeconds`, so that a Crowdsec or Redis that does not answer cannot hold up Traefik's configuration. Past that delay, the update counts as a failure (see `UpdateMaxFailure`): by default, requests are blocked until an update succeeds.
+  - When `true`, plugin initialization waits for the first stream update before serving traffic, at most twice `HTTPTimeoutSeconds`, so that a Redis that does not answer cannot hold up Traefik's configuration. Past that delay, the update counts as a failure (see `UpdateMaxFailure`): by default, requests are blocked until an update succeeds. While Redis does not answer, requests through the bouncer still wait on it.
   - **Warning**: When `false`, all requests bypass remediation until the first stream sync completes — banned IPs will be allowed through during this window. Only disable when startup availability is more important than blocking at startup.
 - DefaultDecisionSeconds
   - int64
