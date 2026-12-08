@@ -853,6 +853,44 @@ func Test_appsecQuery_failureStatuses(t *testing.T) {
 	}
 }
 
+func Test_appsecQuery_uriHeader(t *testing.T) {
+	testCases := []struct {
+		target string
+		want   string
+	}{
+		{target: "/path?a=1", want: "/path?a=1"},
+		{target: "https://example.com/path?a=1", want: "/path?a=1"},
+		{target: "https://example.com", want: "/"},
+		{target: "https://example.com/a%2Fb?q=%20", want: "/a%2Fb?q=%20"},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.target, func(t *testing.T) {
+			var got string
+			appsecServer := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+				got = r.Header.Get(crowdsecAppsecURIHeader)
+				rw.WriteHeader(http.StatusOK)
+			}))
+			defer appsecServer.Close()
+
+			appsecURL, _ := url.Parse(appsecServer.URL)
+			bouncer := &Bouncer{
+				appsecScheme:     appsecURL.Scheme,
+				appsecHost:       appsecURL.Host,
+				appsecPath:       "/",
+				httpAppsecClient: appsecServer.Client(),
+				log:              logger.New("ERROR", ""),
+			}
+
+			if _, err := appsecQuery(bouncer, "1.2.3.4", httptest.NewRequest(http.MethodGet, tc.target, nil)); err != nil {
+				t.Fatalf("appsecQuery() returned error: %v", err)
+			}
+			if got != tc.want {
+				t.Errorf("X-Crowdsec-Appsec-Uri = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 func Test_appsecQuery_reverseProxyStatuses(t *testing.T) {
 	statuses := []int{http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout}
 	for _, status := range statuses {
