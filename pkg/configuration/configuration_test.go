@@ -26,6 +26,18 @@ func getMinimalConfig() *Config {
 	return cfg
 }
 
+func getCaptchaConfig(mode, captchaFilePath string) *Config {
+	cfg := getMinimalConfig()
+	cfg.CrowdsecMode = mode
+	cfg.CrowdsecCapiMachineID = "machine"
+	cfg.CrowdsecCapiPassword = "password"
+	cfg.CaptchaProvider = HcaptchaProvider
+	cfg.CaptchaSiteKey = "site"
+	cfg.CaptchaSecretKey = "secret"
+	cfg.CaptchaFilePath = captchaFilePath
+	return cfg
+}
+
 func Test_contains(t *testing.T) {
 	type args struct {
 		source []string
@@ -106,6 +118,13 @@ func Test_ValidateParams(t *testing.T) {
 	cfg9.LogLevel = "info"
 	cfg10 := getMinimalConfig()
 	cfg10.LogLevel = "Warning"
+	cfg11 := getCaptchaConfig(LiveMode, "")
+	cfg12 := getCaptchaConfig(AloneMode, "missing.html")
+	cfg13 := getCaptchaConfig(AloneMode, "../../captcha.html")
+	cfg14 := getCaptchaConfig(AloneMode, "../../captcha.html")
+	cfg14.CaptchaSiteKeyFile = "missing-site-key"
+	cfg15 := getCaptchaConfig(AloneMode, "../../captcha.html")
+	cfg15.BanFilePath = "missing.html"
 	type args struct {
 		config *Config
 	}
@@ -127,6 +146,13 @@ func Test_ValidateParams(t *testing.T) {
 		{name: "Valid log level uppercase INFO", args: args{config: cfg8}, wantErr: false},
 		{name: "Valid log level lowercase info", args: args{config: cfg9}, wantErr: false},
 		{name: "Invalid log level Warning", args: args{config: cfg10}, wantErr: true},
+		// Captcha and ban templates, in every mode
+		{name: "Validate a captcha config", args: args{config: getCaptchaConfig(LiveMode, "../../captcha.html")}, wantErr: false},
+		{name: "Not validate a captcha provider without template", args: args{config: cfg11}, wantErr: true},
+		{name: "Not validate a missing captcha template in alone mode", args: args{config: cfg12}, wantErr: true},
+		{name: "Validate a captcha config in alone mode", args: args{config: cfg13}, wantErr: false},
+		{name: "Not validate a missing captcha site key file in alone mode", args: args{config: cfg14}, wantErr: true},
+		{name: "Not validate a missing ban template in alone mode", args: args{config: cfg15}, wantErr: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
