@@ -870,7 +870,6 @@ func Test_appsecQuery_uriHeader(t *testing.T) {
 				got = r.Header.Get(crowdsecAppsecURIHeader)
 				rw.WriteHeader(http.StatusOK)
 			}))
-			defer appsecServer.Close()
 
 			appsecURL, _ := url.Parse(appsecServer.URL)
 			bouncer := &Bouncer{
@@ -881,7 +880,10 @@ func Test_appsecQuery_uriHeader(t *testing.T) {
 				log:              logger.New("ERROR", ""),
 			}
 
-			if _, err := appsecQuery(bouncer, "1.2.3.4", httptest.NewRequest(http.MethodGet, tc.target, nil)); err != nil {
+			_, err := appsecQuery(bouncer, "1.2.3.4", httptest.NewRequest(http.MethodGet, tc.target, nil))
+			// Close waits for the handler, so reading got below does not race with it.
+			appsecServer.Close()
+			if err != nil {
 				t.Fatalf("appsecQuery() returned error: %v", err)
 			}
 			if got != tc.want {
