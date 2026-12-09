@@ -329,7 +329,8 @@ func New(_ context.Context, next http.Handler, config *configuration.Config, nam
 			}
 		}
 		if config.StreamStartupBlock {
-			handleStreamTicker(bouncer)
+			// The LAPI query is bounded by the HTTP timeout, but Redis calls are not.
+			waitStreamStartup(bouncer, 2*time.Duration(config.HTTPTimeoutSeconds)*time.Second)
 		} else {
 			go handleStreamTicker(bouncer)
 		}
@@ -618,15 +619,33 @@ func (bouncer *Bouncer) handleAppsecResponseServeHTTP(rw http.ResponseWriter, re
 
 func handleStreamTicker(bouncer *Bouncer) {
 	if err := handleStreamCache(bouncer); err != nil {
-		bouncer.log.Warn(fmt.Sprintf("handleStreamTicker updateFailure:%d isCrowdsecStreamHealthy:%t %s", updateFailure, isCrowdsecStreamHealthy, err.Error()))
-		if bouncer.updateMaxFailure != -1 && updateFailure >= bouncer.updateMaxFailure && isCrowdsecStreamHealthy {
-			isCrowdsecStreamHealthy = false
-			bouncer.log.Error(fmt.Sprintf("handleStreamTicker:error updateFailure:%d %s", updateFailure, err.Error()))
-		}
-		updateFailure++
+		handleStreamFailure(bouncer, err)
 	} else {
 		isCrowdsecStreamHealthy = true
 		updateFailure = 0
+	}
+}
+
+func handleStreamFailure(bouncer *Bouncer, err error) {
+	bouncer.log.Warn(fmt.Sprintf("handleStreamTicker updateFailure:%d isCrowdsecStreamHealthy:%t %s", updateFailure, isCrowdsecStreamHealthy, err.Error()))
+	if bouncer.updateMaxFailure != -1 && updateFailure >= bouncer.updateMaxFailure && isCrowdsecStreamHealthy {
+		isCrowdsecStreamHealthy = false
+		bouncer.log.Error(fmt.Sprintf("handleStreamTicker:error updateFailure:%d %s", updateFailure, err.Error()))
+	}
+	updateFailure++
+}
+
+// waitStreamStartup waits at most timeout for the first stream update, so that a stuck Redis cannot hold up Traefik's configuration.
+func waitStreamStartup(bouncer *Bouncer, timeout time.Duration) {
+	done := make(chan struct{})
+	go func() {
+		handleStreamTicker(bouncer)
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(timeout):
+		handleStreamFailure(bouncer, fmt.Errorf("waitStreamStartup:timeout the first stream update did not finish in %s", timeout))
 	}
 }
 
