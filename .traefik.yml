@@ -1,5 +1,6 @@
 displayName: Crowdsec Bouncer Traefik Plugin
 type: middleware
+runtimeVersion: v2
 iconPath: .assets/icon.png
 
 import: github.com/maxlerebourg/crowdsec-bouncer-traefik-plugin
