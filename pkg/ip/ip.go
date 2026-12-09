@@ -158,7 +158,7 @@ func (s *PoolStrategy) trustsPeer(peerIP string) bool {
 	return trusted
 }
 
-// GetRemoteIP returns the first IP of the custom header that is not in the pool when the peer is trusted, or the peer IP otherwise.
+// GetRemoteIP returns the first IP of the custom header that is not in the pool when the peer is trusted, or the peer IP otherwise, in canonical form so that it matches the cache keys.
 func GetRemoteIP(req *http.Request, strategy *PoolStrategy, customHeader string) (string, error) {
 	peerIP, _, err := net.SplitHostPort(req.RemoteAddr)
 	if err != nil {
@@ -166,12 +166,28 @@ func GetRemoteIP(req *http.Request, strategy *PoolStrategy, customHeader string)
 	}
 	peerIP = removeIPv6Zone(peerIP)
 	if !strategy.trustsPeer(peerIP) {
-		return peerIP, nil
+		return canonicalOrRaw(peerIP), nil
 	}
 	if remoteIP := strategy.getIP(req, customHeader); len(remoteIP) != 0 {
-		return remoteIP, nil
+		return canonicalOrRaw(remoteIP), nil
 	}
-	return peerIP, nil
+	return canonicalOrRaw(peerIP), nil
+}
+
+// Canonical returns the canonical text of an IP address, with IPv4-mapped addresses unmapped, or "" when addr is not an IP.
+func Canonical(addr string) string {
+	parsed := net.ParseIP(addr)
+	if parsed == nil {
+		return ""
+	}
+	return parsed.String()
+}
+
+func canonicalOrRaw(addr string) string {
+	if canonical := Canonical(addr); canonical != "" {
+		return canonical
+	}
+	return addr
 }
 
 func removeIPv6Zone(addr string) string {
