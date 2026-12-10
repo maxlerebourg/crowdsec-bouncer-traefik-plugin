@@ -105,6 +105,7 @@ type Bouncer struct {
 	crowdsecScheme            string
 	crowdsecHost              string
 	crowdsecPath              string
+	crowdsecOrigins           []string
 	crowdsecKey               string
 	crowdsecMode              string
 	crowdsecMachineID         string
@@ -239,6 +240,7 @@ func New(_ context.Context, next http.Handler, config *configuration.Config, nam
 		crowdsecScheme:            config.CrowdsecLapiScheme,
 		crowdsecHost:              config.CrowdsecLapiHost,
 		crowdsecPath:              config.CrowdsecLapiPath,
+		crowdsecOrigins:           lapiOrigins(config.CrowdsecLapiOrigins, log),
 		crowdsecKey:               config.CrowdsecLapiKey,
 		crowdsecMachineID:         config.CrowdsecCapiMachineID,
 		crowdsecPassword:          config.CrowdsecCapiPassword,
@@ -648,6 +650,38 @@ func runTicker(ticks <-chan time.Time, work func()) {
 	}
 }
 
+// lapiOrigins splits, trims and fixes the case of the origins, as LAPI matches them exactly.
+func lapiOrigins(origins []string, log *slog.Logger) []string {
+	known := []string{"cscli", "crowdsec", "console", "cscli-import", "lists", "CAPI", "remediation_sync"}
+	var words []string
+	for _, origin := range origins {
+		for _, word := range strings.Split(origin, ",") {
+			if word = strings.TrimSpace(word); word == "" {
+				continue
+			}
+			isKnown := false
+			for _, knownOrigin := range known {
+				if strings.EqualFold(word, knownOrigin) {
+					word, isKnown = knownOrigin, true
+					break
+				}
+			}
+			if !isKnown {
+				log.Warn("New:lapiOrigins unknownOrigin:" + word)
+			}
+			words = append(words, word)
+		}
+	}
+	return words
+}
+
+func (bouncer *Bouncer) originsQuery() string {
+	if len(bouncer.crowdsecOrigins) == 0 || bouncer.crowdsecMode == configuration.AloneMode {
+		return ""
+	}
+	return "&origins=" + url.QueryEscape(strings.Join(bouncer.crowdsecOrigins, ","))
+}
+
 // We are now in none or live mode.
 func handleNoStreamCache(bouncer *Bouncer, remoteIP string) (string, error) {
 	isLiveMode := bouncer.crowdsecMode == configuration.LiveMode
@@ -655,7 +689,7 @@ func handleNoStreamCache(bouncer *Bouncer, remoteIP string) (string, error) {
 		Scheme:   bouncer.crowdsecScheme,
 		Host:     bouncer.crowdsecHost,
 		Path:     bouncer.crowdsecPath + crowdsecLapiRoute,
-		RawQuery: fmt.Sprintf("ip=%v", remoteIP),
+		RawQuery: fmt.Sprintf("ip=%v", remoteIP) + bouncer.originsQuery(),
 	}
 	body, err := crowdsecQuery(bouncer, routeURL.String(), nil)
 	if err != nil {
@@ -785,7 +819,7 @@ func handleStreamCache(bouncer *Bouncer) error {
 		Scheme:   bouncer.crowdsecScheme,
 		Host:     bouncer.crowdsecHost,
 		Path:     bouncer.crowdsecPath + bouncer.crowdsecStreamRoute,
-		RawQuery: fmt.Sprintf("startup=%t", !isCrowdsecStreamHealthy || isCrowdsecStreamStartup),
+		RawQuery: fmt.Sprintf("startup=%t", !isCrowdsecStreamHealthy || isCrowdsecStreamStartup) + bouncer.originsQuery(),
 	}
 	body, err := crowdsecQuery(bouncer, streamRouteURL.String(), nil)
 	if err != nil {
