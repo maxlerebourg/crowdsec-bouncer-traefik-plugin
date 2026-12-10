@@ -240,7 +240,7 @@ func New(_ context.Context, next http.Handler, config *configuration.Config, nam
 		crowdsecScheme:            config.CrowdsecLapiScheme,
 		crowdsecHost:              config.CrowdsecLapiHost,
 		crowdsecPath:              config.CrowdsecLapiPath,
-		crowdsecOrigins:           trimOrigins(config.CrowdsecLapiOrigins),
+		crowdsecOrigins:           lapiOrigins(config.CrowdsecLapiOrigins, log),
 		crowdsecKey:               config.CrowdsecLapiKey,
 		crowdsecMachineID:         config.CrowdsecCapiMachineID,
 		crowdsecPassword:          config.CrowdsecCapiPassword,
@@ -650,14 +650,29 @@ func runTicker(ticks <-chan time.Time, work func()) {
 	}
 }
 
-func trimOrigins(origins []string) []string {
-	var trimmed []string
+// lapiOrigins splits, trims and fixes the case of the origins, as LAPI matches them exactly.
+func lapiOrigins(origins []string, log *slog.Logger) []string {
+	known := []string{"cscli", "crowdsec", "console", "cscli-import", "lists", "CAPI", "remediation_sync"}
+	var words []string
 	for _, origin := range origins {
-		if origin = strings.TrimSpace(origin); origin != "" {
-			trimmed = append(trimmed, origin)
+		for _, word := range strings.Split(origin, ",") {
+			if word = strings.TrimSpace(word); word == "" {
+				continue
+			}
+			isKnown := false
+			for _, knownOrigin := range known {
+				if strings.EqualFold(word, knownOrigin) {
+					word, isKnown = knownOrigin, true
+					break
+				}
+			}
+			if !isKnown {
+				log.Warn("New:lapiOrigins unknownOrigin:" + word)
+			}
+			words = append(words, word)
 		}
 	}
-	return trimmed
+	return words
 }
 
 func (bouncer *Bouncer) originsQuery() string {

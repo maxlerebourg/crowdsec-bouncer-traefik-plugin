@@ -423,6 +423,7 @@ make run
   - []string
   - default: []
   - Only apply the LAPI decisions that come from these origins, for example `CAPI,lists` for the community blocklist and the blocklist subscriptions, or `crowdsec,cscli` for your own scenarios and manual decisions. Empty applies every origin. Not used in `alone` mode.
+  - The known origins are `crowdsec`, `cscli`, `cscli-import`, `console`, `lists`, `CAPI` and `remediation_sync`, matched regardless of case. Another origin is kept as written and logs a warning: LAPI matches it exactly.
   - Like `CrowdsecMode`, it must be the same in every crowdsec middleware of a Traefik instance, and in every instance that shares a Redis cache, because the decisions are cached per IP.
   - Changing it needs a Traefik restart, and with a Redis cache a flush of the cached decisions: LAPI does not report decisions from the excluded origins as deleted.
 - CrowdsecLapiKey

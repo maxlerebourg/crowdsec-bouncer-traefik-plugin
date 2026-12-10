@@ -225,6 +225,29 @@ func Test_handleStreamCache(t *testing.T) {
 	}
 }
 
+func Test_originsQuery(t *testing.T) {
+	tests := []struct {
+		name    string
+		mode    string
+		origins []string
+		want    string
+	}{
+		{"no origin", configuration.LiveMode, nil, ""},
+		{"blank origins", configuration.LiveMode, []string{"", " ", ","}, ""},
+		{"origins are split, trimmed and get LAPI's case", configuration.StreamMode, []string{"capi, Lists", " cscli "}, "&origins=CAPI%2Clists%2Ccscli"},
+		{"an unknown origin is kept", configuration.LiveMode, []string{"custom"}, "&origins=custom"},
+		{"alone mode ignores origins", configuration.AloneMode, []string{"cscli"}, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			bouncer := &Bouncer{crowdsecMode: tt.mode, crowdsecOrigins: lapiOrigins(tt.origins, logger.New("ERROR", ""))}
+			if got := bouncer.originsQuery(); got != tt.want {
+				t.Errorf("originsQuery() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
 func Test_remediationFallback(t *testing.T) {
 	throttle := `{"type": "throttle", "scope": "Ip", "value": "192.0.2.20", "duration": "1h"}`
 	captchaDecision := `{"type": "captcha", "scope": "Ip", "value": "192.0.2.20", "duration": "1h"}`
