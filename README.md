@@ -6,6 +6,8 @@
 
 # Crowdsec Bouncer Traefik plugin
 
+> 📖 **Documentation**: guides, examples and the full configuration reference are on [maxlerebourg.github.io/crowdsec-bouncer-traefik-plugin](https://maxlerebourg.github.io/crowdsec-bouncer-traefik-plugin/).
+
 > New! This plugin now supports [AppSec](https://doc.crowdsec.net/docs/next/appsec/intro/) feature including virtual patching and capabilities support for your legacy ModSecurity rules.
 
 This plugin aims to implement a Crowdsec Bouncer in a Traefik plugin.

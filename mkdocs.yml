@@ -1,0 +1,121 @@
+site_name: CrowdSec Bouncer Traefik Plugin
+site_description: Block malicious IPs and requests in Traefik with CrowdSec decisions and the AppSec WAF.
+site_url: https://maxlerebourg.github.io/crowdsec-bouncer-traefik-plugin/
+repo_url: https://github.com/maxlerebourg/crowdsec-bouncer-traefik-plugin
+repo_name: maxlerebourg/crowdsec-bouncer-traefik-plugin
+edit_uri: edit/main/docs/
+copyright: Apache License 2.0
+
+theme:
+  name: material
+  logo: assets/icon.png
+  favicon: assets/icon.png
+  icon:
+    repo: fontawesome/brands/github
+  palette:
+    - media: "(prefers-color-scheme)"
+      toggle:
+        icon: material/brightness-auto
+        name: Switch to light mode
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: deep purple
+      accent: amber
+      toggle:
+        icon: material/brightness-7
+        name: Switch to dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: deep purple
+      accent: amber
+      toggle:
+        icon: material/brightness-4
+        name: Switch to system preference
+  features:
+    - navigation.tabs
+    - navigation.sections
+    - navigation.top
+    - navigation.footer
+    - navigation.indexes
+    - search.suggest
+    - search.highlight
+    - content.code.copy
+    - content.code.annotate
+    - content.tabs.link
+    - content.action.edit
+    - toc.follow
+
+extra_css:
+  - stylesheets/extra.css
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - md_in_html
+  - tables
+  - toc:
+      permalink: true
+  - pymdownx.details
+  - pymdownx.highlight:
+      anchor_linenums: true
+  - pymdownx.inlinehilite
+  - pymdownx.keys
+  - pymdownx.snippets:
+      base_path: ["."]
+      check_paths: true
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
+  - pymdownx.tabbed:
+      alternate_style: true
+  - pymdownx.emoji:
+      emoji_index: !!python/name:material.extensions.emoji.twemoji
+      emoji_generator: !!python/name:material.extensions.emoji.to_svg
+
+plugins:
+  - search
+
+extra:
+  social:
+    - icon: fontawesome/brands/github
+      link: https://github.com/maxlerebourg/crowdsec-bouncer-traefik-plugin
+    - icon: material/puzzle
+      link: https://plugins.traefik.io/plugins/6335346ca4caa9ddeffda116/crowdsec-bouncer-traefik-plugin
+
+nav:
+  - Home: index.md
+  - Getting started:
+      - Quick start: getting-started/quick-start.md
+      - Installation: getting-started/installation.md
+      - Configuration providers: getting-started/providers.md
+  - Concepts:
+      - How it works: concepts/how-it-works.md
+      - Operating modes: concepts/modes.md
+      - Remediations: concepts/remediations.md
+  - Guides:
+      - Authenticate with the LAPI: guides/lapi-authentication.md
+      - Behind a proxy or CDN: guides/behind-proxy.md
+      - Trusted IPs: guides/trusted-ips.md
+      - Redis cache: guides/redis-cache.md
+      - Captcha: guides/captcha.md
+      - Custom ban page: guides/ban-page.md
+      - AppSec (WAF): guides/appsec.md
+      - AppSec bot detection: guides/bot-detection.md
+      - Standalone mode: guides/standalone.md
+      - Secrets from files: guides/secrets-from-files.md
+      - Logs and metrics: guides/logs-metrics.md
+  - Deployment:
+      - Docker Compose: deployment/docker-compose.md
+      - Kubernetes: deployment/kubernetes.md
+      - Kubernetes with the OCI image: deployment/kubernetes-oci.md
+      - Nomad: deployment/nomad.md
+      - Binaries on a VM: deployment/binary-vm.md
+      - Local plugin mode: deployment/local-mode.md
+  - Reference:
+      - Configuration options: reference/configuration.md
+      - Full example: reference/full-example.md
+  - Examples: examples.md
+  - Troubleshooting: troubleshooting.md
+  - About: about.md
