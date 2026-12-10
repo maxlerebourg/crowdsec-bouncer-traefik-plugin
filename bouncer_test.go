@@ -225,6 +225,27 @@ func Test_handleStreamCache(t *testing.T) {
 	}
 }
 
+func Test_lapiDecisionFilter(t *testing.T) {
+	tests := []struct {
+		name          string
+		containing    []string
+		notContaining []string
+		want          string
+	}{
+		{"no filter", nil, nil, ""},
+		{"both filters", []string{"crowdsecurity/http", "probing"}, []string{"ssh"}, "&scenarios_containing=crowdsecurity%2Fhttp%2Cprobing&scenarios_not_containing=ssh"},
+		{"blank words are dropped", []string{""}, []string{"", " ssh ", "bf,", " "}, "&scenarios_not_containing=ssh%2Cbf"},
+		{"only blank words", []string{" "}, []string{","}, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := lapiDecisionFilter(tt.containing, tt.notContaining); got != tt.want {
+				t.Errorf("lapiDecisionFilter() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
 func Test_remediationFallback(t *testing.T) {
 	throttle := `{"type": "throttle", "scope": "Ip", "value": "192.0.2.20", "duration": "1h"}`
 	captchaDecision := `{"type": "captcha", "scope": "Ip", "value": "192.0.2.20", "duration": "1h"}`

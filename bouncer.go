@@ -118,6 +118,7 @@ type Bouncer struct {
 	remediationCustomHeader   string
 	forwardedCustomHeader     string
 	crowdsecStreamRoute       string
+	crowdsecDecisionFilter    string
 	crowdsecHeader            string
 	redisUnreachableBlock     bool
 	banTemplate               *template.Template
@@ -184,6 +185,7 @@ func New(_ context.Context, next http.Handler, config *configuration.Config, nam
 
 	var tlsConfig *tls.Config
 	crowdsecStreamRoute := ""
+	crowdsecDecisionFilter := ""
 	crowdsecHeader := ""
 	if config.CrowdsecMode == configuration.AloneMode {
 		config.CrowdsecCapiMachineID, _ = configuration.GetVariable(config, "CrowdsecCapiMachineID")
@@ -196,6 +198,7 @@ func New(_ context.Context, next http.Handler, config *configuration.Config, nam
 		crowdsecHeader = crowdsecCapiHeader
 	} else {
 		crowdsecStreamRoute = crowdsecLapiStreamRoute
+		crowdsecDecisionFilter = lapiDecisionFilter(config.CrowdsecLapiScenariosContaining, config.CrowdsecLapiScenariosNotContaining)
 		crowdsecHeader = crowdsecLapiHeader
 		tlsConfig, err = configuration.GetTLSConfigCrowdsec(config, log, false)
 		if err != nil {
@@ -255,6 +258,7 @@ func New(_ context.Context, next http.Handler, config *configuration.Config, nam
 		banTemplateContentType:    banTemplateContentType,
 		traceCustomHeader:         config.TraceHeadersCustomName,
 		crowdsecStreamRoute:       crowdsecStreamRoute,
+		crowdsecDecisionFilter:    crowdsecDecisionFilter,
 		crowdsecHeader:            crowdsecHeader,
 		log:                       log,
 		serverPoolStrategy: &ip.PoolStrategy{
@@ -655,7 +659,7 @@ func handleNoStreamCache(bouncer *Bouncer, remoteIP string) (string, error) {
 		Scheme:   bouncer.crowdsecScheme,
 		Host:     bouncer.crowdsecHost,
 		Path:     bouncer.crowdsecPath + crowdsecLapiRoute,
-		RawQuery: fmt.Sprintf("ip=%v", remoteIP),
+		RawQuery: fmt.Sprintf("ip=%v%s", remoteIP, bouncer.crowdsecDecisionFilter),
 	}
 	body, err := crowdsecQuery(bouncer, routeURL.String(), nil)
 	if err != nil {
@@ -785,7 +789,7 @@ func handleStreamCache(bouncer *Bouncer) error {
 		Scheme:   bouncer.crowdsecScheme,
 		Host:     bouncer.crowdsecHost,
 		Path:     bouncer.crowdsecPath + bouncer.crowdsecStreamRoute,
-		RawQuery: fmt.Sprintf("startup=%t", !isCrowdsecStreamHealthy || isCrowdsecStreamStartup),
+		RawQuery: fmt.Sprintf("startup=%t%s", !isCrowdsecStreamHealthy || isCrowdsecStreamStartup, bouncer.crowdsecDecisionFilter),
 	}
 	body, err := crowdsecQuery(bouncer, streamRouteURL.String(), nil)
 	if err != nil {
@@ -811,6 +815,33 @@ func handleStreamCache(bouncer *Bouncer) error {
 	bouncer.log.Debug("handleStreamCache:updated")
 	isCrowdsecStreamStartup = false
 	return nil
+}
+
+func lapiDecisionFilter(scenariosContaining, scenariosNotContaining []string) string {
+	query := url.Values{}
+	if words := scenarioWords(scenariosContaining); words != "" {
+		query.Set("scenarios_containing", words)
+	}
+	if words := scenarioWords(scenariosNotContaining); words != "" {
+		query.Set("scenarios_not_containing", words)
+	}
+	if len(query) == 0 {
+		return ""
+	}
+	return "&" + query.Encode()
+}
+
+// scenarioWords drops blank words: LAPI matches an empty word against every scenario.
+func scenarioWords(scenarios []string) string {
+	words := make([]string, 0, len(scenarios))
+	for _, scenario := range scenarios {
+		for _, word := range strings.Split(scenario, ",") {
+			if word = strings.TrimSpace(word); word != "" {
+				words = append(words, word)
+			}
+		}
+	}
+	return strings.Join(words, ",")
 }
 
 func isReverseProxyError(statusCode int) bool {
