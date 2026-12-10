@@ -431,6 +431,8 @@ make run
   - []string
   - default: []
   - Used in `live`, `none` and `stream` mode. Decisions whose scenario contains one of these words are not applied, for example `ssh` for SSH brute-force bans. With both options set, a decision must match both.
+  - Words are matched case-insensitively; blank words are ignored.
+  - Both options apply to the whole Traefik instance, not to one middleware: set the same values in every middleware using the plugin. In `stream` mode, the values of the first middleware are used. In `live` and `none` mode, the middlewares share the decision cache, so the result of one is reused by the others.
   - In `stream` mode, a change to either option takes effect when Traefik restarts.
 - CrowdsecLapiTlsInsecureVerify
   - bool
@@ -674,10 +676,8 @@ http:
           crowdsecLapiScheme: http
           crowdsecLapiHost: crowdsec:8080
           crowdsecLapiPath: "/"
-          crowdsecLapiScenariosContaining:
-            - crowdsecurity/http
           crowdsecLapiScenariosNotContaining:
-            - ssh
+            - crowdsecurity/http-crawl-non_statics
           crowdsecLapiTLSInsecureVerify: false
           crowdsecCapiMachineId: login
           crowdsecCapiPassword: password

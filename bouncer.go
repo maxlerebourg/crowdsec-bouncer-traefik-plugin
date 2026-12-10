@@ -819,16 +819,29 @@ func handleStreamCache(bouncer *Bouncer) error {
 
 func lapiDecisionFilter(scenariosContaining, scenariosNotContaining []string) string {
 	query := url.Values{}
-	if len(scenariosContaining) > 0 {
-		query.Set("scenarios_containing", strings.Join(scenariosContaining, ","))
+	if words := scenarioWords(scenariosContaining); words != "" {
+		query.Set("scenarios_containing", words)
 	}
-	if len(scenariosNotContaining) > 0 {
-		query.Set("scenarios_not_containing", strings.Join(scenariosNotContaining, ","))
+	if words := scenarioWords(scenariosNotContaining); words != "" {
+		query.Set("scenarios_not_containing", words)
 	}
 	if len(query) == 0 {
 		return ""
 	}
 	return "&" + query.Encode()
+}
+
+// scenarioWords drops blank words: LAPI matches an empty word against every scenario.
+func scenarioWords(scenarios []string) string {
+	words := make([]string, 0, len(scenarios))
+	for _, scenario := range scenarios {
+		for _, word := range strings.Split(scenario, ",") {
+			if word = strings.TrimSpace(word); word != "" {
+				words = append(words, word)
+			}
+		}
+	}
+	return strings.Join(words, ",")
 }
 
 func isReverseProxyError(statusCode int) bool {
