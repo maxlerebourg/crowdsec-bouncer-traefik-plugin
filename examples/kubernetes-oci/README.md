@@ -26,7 +26,7 @@ Create the cluster, the bouncer key and CrowdSec as in the [Kubernetes example](
 ```bash
 helm repo add traefik https://traefik.github.io/charts
 helm repo update
-helm upgrade --install traefik traefik/traefik --version 42.4.3 \
+helm upgrade --install traefik traefik/traefik --version 43.2.0 \
   --namespace traefik --values ./traefik/values.yml
 kubectl -n traefik rollout status deployment/traefik
 kubectl apply -f ../kubernetes/traefik/plugin.yml
