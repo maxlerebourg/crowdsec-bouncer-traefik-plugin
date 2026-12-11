@@ -14,6 +14,8 @@ Each option below has a `...File` variant that reads the value from a file Traef
 | `crowdsecLapiTlsCertificateBouncer` | `crowdsecLapiTlsCertificateBouncerFile` |
 | `crowdsecLapiTlsCertificateBouncerKey` | `crowdsecLapiTlsCertificateBouncerKeyFile` |
 | `crowdsecAppsecTlsCertificateAuthority` | `crowdsecAppsecTlsCertificateAuthorityFile` |
+| `crowdsecAppsecTlsCertificateBouncer` | `crowdsecAppsecTlsCertificateBouncerFile` |
+| `crowdsecAppsecTlsCertificateBouncerKey` | `crowdsecAppsecTlsCertificateBouncerKeyFile` |
 | `crowdsecCapiMachineId` | `crowdsecCapiMachineIdFile` |
 | `crowdsecCapiPassword` | `crowdsecCapiPasswordFile` |
 | `captchaSiteKey` | `captchaSiteKeyFile` |

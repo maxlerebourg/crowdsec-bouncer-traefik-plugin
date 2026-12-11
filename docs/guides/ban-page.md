@@ -23,7 +23,7 @@ By default a banned request gets an empty `403`. Some browsers show it as a blan
 
 The `Content-Type` comes from the file extension, so a `ban.json` answers with `application/json`, handy for APIs.
 
-The status code stays `remediationStatusCode` (`403` by default).
+The status code stays `remediationStatusCode` (`403` by default), except for AppSec bans, which use the `http_status` of the AppSec response.
 
 ## Placeholders
 

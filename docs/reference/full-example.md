@@ -1,6 +1,6 @@
 # Full example
 
-Every option in one dynamic configuration, with its default or an example value. You don't need most of them: start from the [installation](../getting-started/installation.md) example and add what you need.
+Every option in one dynamic configuration, with its default or an example value. Secrets can also be read from files with the `...File` variants, see [secrets from files](../guides/secrets-from-files.md). You don't need most of them: start from the [installation](../getting-started/installation.md) example and add what you need.
 
 ```yaml title="dynamic.yml"
 http:
@@ -43,10 +43,15 @@ http:
           crowdsecAppsecUnreachableBlock: true
           crowdsecAppsecTimeoutMilliseconds: 0
           crowdsecAppsecBodyLimit: 10485760
-          crowdsecAppsecUnreadableBodyBlock: false
+          crowdsecAppsecUnreadableBodyBlock: true
           crowdsecAppsecExcludedLocations:
             - /healthz
             - registry.example.com/v2/
+          crowdsecAppsecKey: privateKey-foo
+          crowdsecAppsecTlsInsecureVerify: false
+          crowdsecAppsecTlsCertificateAuthority: ""
+          crowdsecAppsecTlsCertificateBouncer: ""
+          crowdsecAppsecTlsCertificateBouncerKey: ""
           crowdsecLapiKey: privateKey-foo
           crowdsecLapiScheme: http
           crowdsecLapiHost: crowdsec:8080
@@ -97,6 +102,10 @@ http:
           captchaSecretKey: FIXME
           captchaGracePeriodSeconds: 1800
           captchaFilePath: /captcha.html
+          captchaCustomJsUrl: ""
+          captchaCustomValidateUrl: ""
+          captchaCustomKey: ""
+          captchaCustomResponse: ""
           banFilePath: /ban.html
           traceHeadersCustomName: X-Request-ID
           metricsUpdateIntervalSeconds: 600

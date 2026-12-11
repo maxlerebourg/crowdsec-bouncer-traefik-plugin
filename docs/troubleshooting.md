@@ -27,7 +27,7 @@ Set `remediationHeadersCustomName` (for example `cs-remediation`) to see what th
 
 | Cause | Check / fix |
 | --- | --- |
-| Wrong LAPI key | `cscli bouncers list`: is the bouncer there, with a recent *Last API pull*? Logs show `statusCode:401` |
+| Wrong LAPI key | `cscli bouncers list`: is the bouncer there, with a recent *Last API pull*? Logs show `statusCode:403` (at `DEBUG` in `live` mode) |
 | LAPI unreachable | Logs show `crowdsecQuery:unreachable`. Check `crowdsecLapiHost` and the network. `updateMaxFailure: -1` lets traffic through while CrowdSec is down |
 | AppSec unreachable | `crowdsecAppsecUnreachableBlock: true` (default) blocks. Check `crowdsecAppsecHost` and the AppSec acquisition |
 | Redis unreachable | `redisCacheUnreachableBlock: true` (default) blocks |
@@ -46,7 +46,7 @@ Set `remediationHeadersCustomName` (for example `cs-remediation`) to see what th
 
 ## Bot detection challenge never completes
 
-See the [three silent failures](guides/bot-detection.md#three-things-that-fail-silently): router not matching `/crowdsec-internal`, `crowdsecAppsecBodyLimit` at `0`, or a Content-Security-Policy middleware listed before the bouncer.
+See the [three silent failures](guides/bot-detection.md#three-things-that-fail-silently): router not matching `/crowdsec-internal`, `crowdsecAppsecBodyLimit` at `0`, or the bot challenge config not loaded. A [Content-Security-Policy](guides/bot-detection.md#content-security-policy) middleware listed before the bouncer also leaves the page blank.
 
 ## Enable debug logs
 

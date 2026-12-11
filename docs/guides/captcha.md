@@ -54,7 +54,7 @@ The plugin must reach the provider's verification endpoint from Traefik (for exa
 
 ## 4. Make CrowdSec take captcha decisions
 
-By default CrowdSec profiles only ban. Edit `/etc/crowdsec/profiles.yaml` to issue captchas, for example **captcha for the first 3 HTTP alerts in 24 hours, then ban**:
+By default CrowdSec profiles only ban. Edit `/etc/crowdsec/profiles.yaml` to issue captchas, for example **captcha while the IP has 3 decisions or fewer in the last 24 hours (so up to 4 captchas), then ban**:
 
 ```yaml title="profiles.yaml"
 --8<-- "examples/captcha/profiles.yaml"
@@ -102,12 +102,14 @@ sequenceDiagram
     TraefikPlugin-->>PluginCache: Set the User IP Clean for captchaGracePeriodSeconds
     destroy PluginCache
     PluginCache-->>TraefikPlugin: Done
+    TraefikPlugin->>User: 302, reload the page
+    User->>TraefikPlugin: Can I access that webpage
     destroy TraefikPlugin
     TraefikPlugin->>Webserver: Forwarding this HTTP Request from User
     Webserver->>User: HTTP Response
 ```
 
-An IP with a `ban` decision never gets a captcha: it stays banned until the decision ends.
+If an IP has both a `ban` and a `captcha` decision, the ban wins in `live` and `none` mode. In `stream` and `alone` mode the last decision received wins.
 
 ## Customize the page
 
@@ -123,7 +125,7 @@ The form must POST the provider's response field back to the same URL; the bundl
 
 !!! tip "Content-Security-Policy"
 
-    The captcha page does not get the headers of your other middlewares. If you need a CSP, write it in the template with a `<meta http-equiv="Content-Security-Policy">` tag that allows the provider's domains.
+    A `headers` middleware listed before the bouncer also applies its headers to the captcha page, so its CSP must allow the provider's domains. Otherwise list it after the bouncer, and write the captcha page's CSP in the template with a `<meta http-equiv="Content-Security-Policy">` tag that allows the provider's domains.
 
 ## Custom provider
 

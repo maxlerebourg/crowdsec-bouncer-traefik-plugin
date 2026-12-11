@@ -45,7 +45,7 @@ curl -i http://localhost:8000/foo          # 200
 curl -i http://localhost:8000/foo/rpc2     # 403, blocked by virtual patching
 ```
 
-On the stack used for these docs, a request to `/.env` is blocked by `crowdsecurity/vpatch-env-access`, and CrowdSec raises an alert:
+On the stack used for these docs, which also sets `banFilePath` and `remediationHeadersCustomName: cs-remediation` (`make run_appsec` sets neither), a request to `/.env` is blocked by `crowdsecurity/vpatch-env-access`, and CrowdSec raises an alert:
 
 ```console
 $ curl -i http://localhost:8000/foo/.env
@@ -122,7 +122,7 @@ This differs from `EXCLUDE_LOCATION` in the nginx and HAProxy Lua bouncers, whic
 
 ## Per-router AppSec
 
-The `crowdsecAppsec*` options are the only ones that are not shared between middlewares: you can attach a middleware with `crowdsecAppsecEnabled: false` to some routers and one with AppSec to others.
+Each middleware uses its own `crowdsecAppsec*` options, like its other per-request options (ban page, captcha, trusted IPs, ...). Only the decision cache, the stream and metrics updates, and their settings are shared. You can attach a middleware with `crowdsecAppsecEnabled: false` to some routers and one with AppSec to others.
 
 ## Over HTTPS
 

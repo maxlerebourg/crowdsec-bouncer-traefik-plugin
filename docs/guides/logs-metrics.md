@@ -6,7 +6,7 @@
 | --- | --- | --- |
 | `logLevel` | `INFO` | `DEBUG`, `INFO`, `WARN`, `ERROR` |
 | `logFormat` | `common` | `common` (text) or `json` |
-| `logFilePath` | empty (stdout / stderr) | A file writable by Traefik. Log rotation may need a Traefik restart |
+| `logFilePath` | empty (stdout) | A file writable by Traefik. Log rotation may need a Traefik restart |
 
 Plugin lines are tagged `component=CrowdsecBouncerTraefikPlugin`. With `logLevel: DEBUG` you see each decision:
 
@@ -25,7 +25,7 @@ Cache values: `t` banned, `c` captcha, `f` not banned.
 
 ## Usage metrics in CrowdSec
 
-Every `metricsUpdateIntervalSeconds` (600 s by default), the plugin reports how many requests it blocked to the LAPI. Set the interval to `0` or less to disable it.
+Every `metricsUpdateIntervalSeconds` (600 s by default), the plugin reports how many requests it blocked to the LAPI. Set the interval to `0` to disable it; a negative value is rejected and the middleware does not start. Nothing is reported in `appsec` mode, and in `alone` mode the report goes to the Central API.
 
 ```bash
 docker exec crowdsec cscli metrics show bouncers

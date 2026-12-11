@@ -45,14 +45,16 @@ Configure a captcha provider with `captchaProvider`, `captchaSiteKey` and `captc
         TraefikPlugin-->>PluginCache: Set the User IP Clean for captchaGracePeriodSeconds
         destroy PluginCache
         PluginCache-->>TraefikPlugin: Done
+        TraefikPlugin->>User: 302, reload the page
+        User->>TraefikPlugin: Can I access that webpage
         destroy TraefikPlugin
         TraefikPlugin->>Webserver: Forwarding this HTTP Request from User
         Webserver->>User: HTTP Response
     ```
 
-!!! note "A ban always wins"
+!!! note "Ban and captcha on the same IP"
 
-    An IP with a `ban` decision is not offered a captcha: it stays banned until the decision expires or is removed.
+    In `live` and `none` mode the ban wins. In `stream` and `alone` mode the cache keeps the last decision received, so a newer captcha replaces the ban.
 
 ## Other decision types: `remediationFallback`
 
@@ -69,7 +71,7 @@ A `captcha` decision or AppSec action is also handled by the fallback when `capt
 When an IP has several decisions:
 
 - in `live` and `none` mode, a ban wins over a captcha after the fallback is applied;
-- in `stream` mode the cache keeps one remediation per IP, so the last decision received wins. With `ignore`, the deletion of an ignored decision does not clear another decision on the same IP.
+- in `stream` and `alone` mode the cache keeps one remediation per IP, so the last decision received wins. With `ignore`, the deletion of an ignored decision does not clear another decision on the same IP.
 
 ## Tell your backend or logs what happened
 

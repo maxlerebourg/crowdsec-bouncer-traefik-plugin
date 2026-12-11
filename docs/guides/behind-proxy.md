@@ -17,7 +17,7 @@ forwardedHeadersTrustedIps:
 forwardedHeadersCustomName: X-Forwarded-For   # default
 ```
 
-- When `forwardedHeadersTrustedIps` is set, the header is **only read from requests whose peer address is in the list**. Other requests are checked against their peer address, so a client that reaches Traefik directly cannot spoof its IP. List every proxy that connects directly to Traefik.
+- When `forwardedHeadersTrustedIps` is set, the header is **only read from requests whose peer address is in the list**. Other requests are checked against their peer address, so a client that reaches Traefik directly cannot spoof its IP. The header is read from the right and the first IP not in the list is taken as the client, so list every proxy of the chain (CDN, load balancer, ...), not only the one that connects to Traefik.
 - When it is empty, the header is read from any peer. Only leave it empty with `X-Forwarded-For` or `X-Real-Ip`, which Traefik's entrypoint [forwarded headers](https://doc.traefik.io/traefik/routing/entrypoints/#forwarded-headers) remove from untrusted peers.
 
 ## Configure Traefik too

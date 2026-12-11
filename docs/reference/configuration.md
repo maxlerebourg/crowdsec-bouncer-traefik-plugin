@@ -2,7 +2,7 @@
 
 All options of the middleware, grouped by topic. Names are case-insensitive. Lists (`[]string`) are YAML lists in files and CRDs, and comma-separated strings in labels.
 
-Every option is optional except `enabled`, and `crowdsecLapiKey` (or a client certificate) when the plugin talks to the LAPI.
+Every option is optional except `enabled`, `crowdsecLapiKey` (or a client certificate) when the plugin talks to the LAPI, and `crowdsecCapiMachineId` and `crowdsecCapiPassword` in `alone` mode.
 
 !!! tip "Secrets"
 
@@ -29,11 +29,12 @@ Every option is optional except `enabled`, and `crowdsecLapiKey` (or a client ce
 
 - How decisions are fetched. See [operating modes](../concepts/modes.md)
 - Values: `none`, `live`, `stream`, `alone`, `appsec`
+- `appsec` still needs `crowdsecAppsecEnabled: true`: without it, every request goes through unchecked.
 
 ### `logLevel` { #loglevel }
 
 - Values: `DEBUG`, `INFO`, `WARN`, `ERROR`
-- Log are written to `stdout` / `stderr` or file if `logFilePath` is provided
+- Log are written to `stdout`, or to a file if `logFilePath` is provided
 
 ### `logFormat` { #logformat }
 
@@ -47,11 +48,13 @@ Every option is optional except `enabled`, and `crowdsecLapiKey` (or a client ce
 ### `httpTimeoutSeconds` { #httptimeoutseconds }
 
 - Default timeout in seconds for contacting Crowdsec LAPI (and Crowdsec Appsec Server unless `crowdsecAppsecTimeoutMilliseconds` is set)
+- Must be at least `1`
 
 ### `metricsUpdateIntervalSeconds` { #metricsupdateintervalseconds }
 
 - Interval in seconds between metrics updates to Crowdsec
-- If set to zero or less, metrics collection is disabled
+- `0` disables metrics collection. A negative value is rejected and the middleware does not start
+- Not sent in `appsec` mode. In `alone` mode, sent to the Central API instead of the LAPI
 
 ## Local API (LAPI)
 
@@ -118,21 +121,25 @@ See also: [Operating modes](../concepts/modes.md).
 ### `updateIntervalSeconds` { #updateintervalseconds }
 
 - Used only in `stream` mode, the interval between requests to fetch blacklisted IPs from LAPI
+- Must be at least `1`
 
 ### `updateMaxFailure` { #updatemaxfailure }
 
-- In `stream` and `alone` mode, the maximum number of time we can not reach Crowdsec before blocking traffic (set -1 to never block)
+- In `stream` and `alone` mode, the number of consecutive failed updates tolerated: traffic is blocked from the next failure on (`0` blocks on the first one, set -1 to never block)
+- Must be `-1` or more
 - In `live` and `none` mode, only `-1` has an effect: a request is let through instead of blocked when Crowdsec cannot be reached. Any other value blocks on the first failure, there is no failure counter on that path.
 
 ### `streamStartupBlock` { #streamstartupblock }
 
 - Used only in `stream` and `alone` mode, controls whether the initial stream update runs synchronously or asynchronously during plugin initialization
 - When `true`, plugin initialization waits for Crowdsec to be ready before serving traffic.
-- **Warning**: When `false`, all requests bypass remediation until the first stream sync completes — banned IPs will be allowed through during this window. Only disable when startup availability is more important than blocking at startup.
+- **Warning**: When `false`, all requests bypass remediation until the first stream sync completes — banned IPs will be allowed through during this window. If that sync fails, `updateMaxFailure` applies as for any later update. Only disable when startup availability is more important than blocking at startup.
+- When `true` and the first sync fails, the plugin still starts, and `updateMaxFailure` decides whether it blocks.
 
 ### `defaultDecisionSeconds` { #defaultdecisionseconds }
 
 - Used only in `live` mode, maximum decision duration
+- Must be at least `1`
 
 ## Client IP
 
@@ -151,7 +158,7 @@ See also: [Behind a proxy](../guides/behind-proxy.md), [Trusted IPs](../guides/t
 ### `forwardedHeadersTrustedIps` { #forwardedheaderstrustedips }
 
 - List of IPs of trusted Proxies that are in front of traefik (ex: Cloudflare)
-- When set, `forwardedHeadersCustomName` is only read from requests whose peer address is in this list; other requests are checked against their peer address. Every proxy that connects directly to Traefik must be listed.
+- When set, `forwardedHeadersCustomName` is only read from requests whose peer address is in this list; other requests are checked against their peer address. The header is read from the right, and the first IP not in this list is taken as the client: list every proxy of the chain (CDN, load balancer, ...), not only the one that connects to Traefik.
 - When empty, `forwardedHeadersCustomName` is read from any peer. Only leave it empty with `X-Forwarded-For` or `X-Real-Ip`, which Traefik's entrypoint [forwarded headers](https://doc.traefik.io/traefik/routing/entrypoints/#forwarded-headers) strip from untrusted peers.
 
 ### `clientTrustedIps` { #clienttrustedips }
@@ -173,6 +180,7 @@ See also: [Remediations](../concepts/remediations.md), [Custom ban page](../guid
 ### `remediationStatusCode` { #remediationstatuscode }
 
 - HTTP status code for banned user (not captcha)
+- Must be between `100` and `599`
 - AppSec bans are answered with the `http_status` of the AppSec response instead, which is 403 unless `user_blocked_http_code` or [SetReturnCode()](https://docs.crowdsec.net/docs/appsec/hooks/#on_match) changes it
 
 ### `remediationFallback` { #remediationfallback }
@@ -229,6 +237,7 @@ See also: [Captcha](../guides/captcha.md).
 ### `captchaGracePeriodSeconds` { #captchagraceperiodseconds }
 
 - Period after validation of a captcha before a new validation is required if Crowdsec decision is still valid
+- Must be at least `1`
 
 ### `captchaFilePath` { #captchafilepath }
 
@@ -236,6 +245,7 @@ See also: [Captcha](../guides/captcha.md).
 
 ### `captchaCustomJsUrl` { #captchacustomjsurl }
 
+- Required if `captchaProvider` is `custom`, like the 3 other `captchaCustom*` options
 - If `captchaProvider` is `custom`, URL used to load the challenge in the HTML (in case of hcaptcha: `https://hcaptcha.com/1/api.js`)
 
 ### `captchaCustomValidateUrl` { #captchacustomvalidateurl }
@@ -263,6 +273,8 @@ See also: [AppSec](../guides/appsec.md), [Bot detection](../guides/bot-detection
 | [`crowdsecAppsecKey`](#crowdsecappseckey) :material-file-key: | `string` | value of `crowdsecLapiKey` |
 | [`crowdsecAppsecTlsInsecureVerify`](#crowdsecappsectlsinsecureverify) | `bool` | `false` |
 | [`crowdsecAppsecTlsCertificateAuthority`](#crowdsecappsectlscertificateauthority) :material-file-key: | `string` | `""` |
+| [`crowdsecAppsecTlsCertificateBouncer`](#crowdsecappsectlscertificatebouncer) :material-file-key: | `string` | `""` |
+| [`crowdsecAppsecTlsCertificateBouncerKey`](#crowdsecappsectlscertificatebouncerkey) :material-file-key: | `string` | `""` |
 | [`crowdsecAppsecFailureBlock`](#crowdsecappsecfailureblock) | `bool` | `true` |
 | [`crowdsecAppsecUnreachableBlock`](#crowdsecappsecunreachableblock) | `bool` | `true` |
 | [`crowdsecAppsecTimeoutMilliseconds`](#crowdsecappsectimeoutmilliseconds) | `int64` | `0` (= `httpTimeoutSeconds`) |
@@ -273,10 +285,12 @@ See also: [AppSec](../guides/appsec.md), [Bot detection](../guides/bot-detection
 ### `crowdsecAppsecEnabled` { #crowdsecappsecenabled }
 
 - Enable Crowdsec Appsec Server (WAF).
+- Required in `crowdsecMode: appsec` too.
 
 ### `crowdsecAppsecScheme` { #crowdsecappsecscheme }
 
 - Values: `http`, `https`
+- The `crowdsecAppsecTls*` options are only read when this option is set. When it is empty, AppSec uses the scheme and the `crowdsecLapiTls*` options of the LAPI.
 
 ### `crowdsecAppsecHost` { #crowdsecappsechost }
 
@@ -300,6 +314,16 @@ See also: [AppSec](../guides/appsec.md), [Bot detection](../guides/bot-detection
 - PEM-encoded Certificate Authority used to verify Appsec's server certificate. When empty (and `crowdsecAppsecTlsInsecureVerify` is `false`), the host's system trust store is used.
 - File variant: `crowdsecAppsecTlsCertificateAuthorityFile`
 
+### `crowdsecAppsecTlsCertificateBouncer` { #crowdsecappsectlscertificatebouncer }
+
+- PEM-encoded client Certificate of the Bouncer, presented to Appsec
+- File variant: `crowdsecAppsecTlsCertificateBouncerFile`
+
+### `crowdsecAppsecTlsCertificateBouncerKey` { #crowdsecappsectlscertificatebouncerkey }
+
+- PEM-encoded client private key of the Bouncer, presented to Appsec
+- File variant: `crowdsecAppsecTlsCertificateBouncerKeyFile`
+
 ### `crowdsecAppsecFailureBlock` { #crowdsecappsecfailureblock }
 
 - Block request when Crowdsec Appsec Server returns any unexpected [status](https://docs.crowdsec.net/docs/next/appsec/protocol#response-code). These statuses are logged at INFO.
@@ -315,7 +339,7 @@ See also: [AppSec](../guides/appsec.md), [Bot detection](../guides/bot-detection
 
 ### `crowdsecAppsecBodyLimit` { #crowdsecappsecbodylimit }
 
-- Transmit only the first number of bytes to Crowdsec Appsec Server. If the body cannot be read while it is buffered (typically the client aborted the upload), the request is answered with `499` when the client is gone or `400` otherwise, and is neither banned nor counted as a blocked request.
+- Transmit only the first number of bytes to Crowdsec Appsec Server. `0` sends no body at all, which breaks [bot detection](../guides/bot-detection.md). If the body cannot be read while it is buffered (typically the client aborted the upload), the request is answered with `499` when the client is gone or `400` otherwise, and is neither banned nor counted as a blocked request.
 
 ### `crowdsecAppsecUnreadableBodyBlock` { #crowdsecappsecunreadablebodyblock }
 

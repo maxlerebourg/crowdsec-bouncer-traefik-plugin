@@ -153,4 +153,4 @@ The bouncer only enforces decisions. To detect attacks on your services, CrowdSe
     - **The cache is shared by all services**: an IP banned for one service is banned for every service protected by the plugin.
     - If different middlewares define different caches, only the first one instantiated is bound to the CrowdSec stream.
     - You can declare several CrowdSec middlewares, but keep their key settings aligned (`crowdsecMode`, `metricsUpdateIntervalSeconds`, `updateIntervalSeconds`, Redis settings, ...).
-    - The `crowdsecAppsec*` options are the exception: each middleware uses its own. A router can use a middleware with `crowdsecAppsecEnabled: false` next to routers that use AppSec.
+    - The per-request options (`crowdsecAppsec*`, ban page, captcha, trusted IPs, ...) are per middleware. A router can use a middleware with `crowdsecAppsecEnabled: false` next to routers that use AppSec.
