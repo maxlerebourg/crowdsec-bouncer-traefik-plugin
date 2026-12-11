@@ -92,3 +92,13 @@
 .md-content__inner:has(> .cs-hero) {
   padding-top: 0;
 }
+
+.cs-ban-page {
+  display: block;
+  width: 100%;
+  max-width: 560px;
+  height: 280px;
+  border: 1px solid var(--md-default-fg-color--lightest);
+  border-radius: 0.2rem;
+  background: #fff;
+}

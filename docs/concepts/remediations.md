@@ -10,7 +10,7 @@ A **remediation** is what the plugin does to a request it does not let through. 
 
 <div class="grid" markdown>
 
-![Ban page](../assets/images/ban-page.png){ width="560" loading=lazy }
+<iframe class="cs-ban-page" src="../assets/ban.html" title="Ban page" loading="lazy"></iframe>
 
 ![Captcha page](../assets/images/captcha-page.png){ width="560" loading=lazy }
 

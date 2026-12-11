@@ -2,7 +2,7 @@
 
 By default a banned request gets an empty `403`. Some browsers show it as a blank page, which users can mistake for a server error. With `banFilePath`, the plugin answers with your own page instead.
 
-![The bundled ban page](../assets/images/ban-page.png){ width="560" loading=lazy }
+<iframe class="cs-ban-page" src="../assets/ban.html" title="The bundled ban page" loading="lazy"></iframe>
 
 ## Set it up
 
