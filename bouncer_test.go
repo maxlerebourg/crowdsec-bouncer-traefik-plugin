@@ -270,46 +270,146 @@ func Test_remediationFallback(t *testing.T) {
 			if tt.noCaptcha {
 				bouncer.captchaClient = &captcha.Client{}
 			}
-			if got, _ := handleNoStreamCache(bouncer, "192.0.2.20"); got != tt.want {
-				t.Errorf("handleNoStreamCache() = %q, want %q", got, tt.want)
+			value, _ := handleNoStreamCache(bouncer, "192.0.2.20")
+			if got := bouncer.remediation(value); got != tt.want {
+				t.Errorf("remediation(%q) = %q, want %q", value, got, tt.want)
 			}
 		})
 	}
+}
 
-	for _, tt := range []struct {
-		fallback string
-		want     string
+type nextRecorder struct {
+	called bool
+}
+
+func (n *nextRecorder) ServeHTTP(_ http.ResponseWriter, _ *http.Request) {
+	n.called = true
+}
+
+func TestLiveCacheIsSharedByMiddlewaresWithDifferentSettings(t *testing.T) {
+	lapi := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`[{"type": "captcha", "scope": "Ip", "value": "192.0.2.40", "duration": "1h"}]`))
+	}))
+	defer lapi.Close()
+	lapiURL, _ := url.Parse(lapi.URL)
+	cacheClient := &cache.Client{}
+	cacheClient.New(logger.New("ERROR", ""), false, "", nil, "", "")
+	t.Cleanup(func() { cacheClient.Delete("192.0.2.40") })
+
+	newConfig := func() *configuration.Config {
+		cfg := CreateConfig()
+		cfg.Enabled = true
+		cfg.CrowdsecMode = configuration.LiveMode
+		cfg.CrowdsecLapiHost = lapiURL.Host
+		cfg.CrowdsecLapiKey = "test"
+		return cfg
+	}
+	apiConfig := newConfig()
+	apiConfig.RemediationFallback = configuration.ActionIgnore
+	webConfig := newConfig()
+	webConfig.CaptchaProvider = configuration.HcaptchaProvider
+	webConfig.CaptchaSiteKey = "test-site-key"
+	webConfig.CaptchaSecretKey = "secret"
+	webConfig.CaptchaFilePath = "captcha.html"
+	apiNext, webNext := &nextRecorder{}, &nextRecorder{}
+	api, err := New(context.Background(), apiNext, apiConfig, "shared-cache-api")
+	if err != nil {
+		t.Fatal(err)
+	}
+	web, err := New(context.Background(), webNext, webConfig, "shared-cache-web")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, step := range []struct {
+		name     string
+		handler  http.Handler
+		next     *nextRecorder
+		wantNext bool
 	}{
-		{configuration.ActionIgnore, cache.BannedValue},
-		{configuration.ActionBan, ""},
+		{name: "api ignores the captcha decision", handler: api, next: apiNext, wantNext: true},
+		{name: "web still shows the captcha", handler: web, next: webNext},
 	} {
-		t.Run("stream deletion of an unknown type with fallback "+tt.fallback, func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "http://example.com/", nil)
+		req.RemoteAddr = "192.0.2.40:1234"
+		recorder := httptest.NewRecorder()
+		step.handler.ServeHTTP(recorder, req)
+		if step.next.called != step.wantNext {
+			t.Errorf("%s: next called = %v", step.name, step.next.called)
+		}
+		if !step.wantNext && !strings.Contains(recorder.Body.String(), "test-site-key") {
+			t.Errorf("%s: expected the captcha page, got status %d", step.name, recorder.Code)
+		}
+	}
+	if got, _ := cacheClient.Get("192.0.2.40"); got != cache.CaptchaValue {
+		t.Errorf("cached value = %q, want %q", got, cache.CaptchaValue)
+	}
+}
+
+func Test_handleStreamCacheKeepsTheStrongestDecision(t *testing.T) {
+	decision := func(decisionType, duration string) string {
+		return `{"type": "` + decisionType + `", "scope": "Ip", "value": "192.0.2.50", "duration": "` + duration + `"}`
+	}
+	tests := []struct {
+		name    string
+		cached  string
+		deleted string
+		new     string
+		want    string
+	}{
+		{name: "a captcha deletion keeps the ban", cached: cache.BannedValue, deleted: decision("captcha", "-1s"), want: cache.BannedValue},
+		{name: "an unknown type deletion keeps the ban", cached: cache.BannedValue, deleted: decision("throttle", "-1s"), want: cache.BannedValue},
+		{name: "an unknown type deletion keeps the captcha", cached: cache.CaptchaValue, deleted: decision("throttle", "-1s"), want: cache.CaptchaValue},
+		{name: "an allow deletion keeps the ban", cached: cache.BannedValue, deleted: decision("allow", "-1s"), want: cache.BannedValue},
+		{name: "a captcha deletion clears the captcha", cached: cache.CaptchaValue, deleted: decision("captcha", "-1s")},
+		{name: "an unknown type deletion clears it", cached: cache.UnknownValue, deleted: decision("throttle", "-1s")},
+		{name: "a ban deletion clears the ban", cached: cache.BannedValue, deleted: decision("ban", "-1s")},
+		{name: "a captcha does not replace a ban", cached: cache.BannedValue, new: decision("captcha", "4h"), want: cache.BannedValue},
+		{name: "an unknown type does not replace a ban", cached: cache.BannedValue, new: decision("throttle", "4h"), want: cache.BannedValue},
+		{name: "an unknown type does not replace a captcha", cached: cache.CaptchaValue, new: decision("throttle", "4h"), want: cache.CaptchaValue},
+		{name: "a ban replaces a captcha", cached: cache.CaptchaValue, new: decision("ban", "4h"), want: cache.BannedValue},
+		{name: "a captcha replaces an unknown type", cached: cache.UnknownValue, new: decision("captcha", "4h"), want: cache.CaptchaValue},
+		{name: "an unknown type is cached as such", new: decision("throttle", "4h"), want: cache.UnknownValue},
+		{name: "an allow decision is not cached", new: decision("allow", "4h")},
+		{name: "an expired decision is not cached", new: decision("ban", "-49s")},
+		{name: "a decision shorter than a second is not cached", new: decision("captcha", "500ms")},
+		{name: "a ban wins over a captcha in the same update", new: decision("ban", "4h") + "," + decision("captcha", "4h"), want: cache.BannedValue},
+		{name: "a ban wins over a later captcha in the same update", new: decision("captcha", "4h") + "," + decision("ban", "4h"), want: cache.BannedValue},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-				_, _ = w.Write([]byte(`{"deleted": [` + throttle + `], "new": []}`))
+				_, _ = w.Write([]byte(`{"deleted": [` + tt.deleted + `], "new": [` + tt.new + `]}`))
 			}))
 			defer server.Close()
 			serverURL, _ := url.Parse(server.URL)
+			log := logger.New("ERROR", "")
 			cacheClient := &cache.Client{}
 			cacheClient.New(log, false, "", nil, "", "")
 			cacheClient.Delete(cacheTimeoutKey)
-			cacheClient.Set("192.0.2.20", cache.BannedValue, 3600)
+			cacheClient.Delete("192.0.2.50")
+			t.Cleanup(func() {
+				cacheClient.Delete(cacheTimeoutKey)
+				cacheClient.Delete("192.0.2.50")
+			})
+			if tt.cached != "" {
+				cacheClient.Set("192.0.2.50", tt.cached, 3600)
+			}
 			bouncer := &Bouncer{
 				crowdsecScheme:      serverURL.Scheme,
 				crowdsecHost:        serverURL.Host,
 				crowdsecHeader:      "X-Api-Key",
 				crowdsecStreamRoute: "/v1/decisions/stream",
 				updateInterval:      60,
-				remediationFallback: tt.fallback,
 				httpClient:          server.Client(),
-				captchaClient:       validCaptcha,
+				captchaClient:       &captcha.Client{},
 				cacheClient:         cacheClient,
 				log:                 log,
 			}
 			if err := handleStreamCache(bouncer); err != nil {
 				t.Fatalf("handleStreamCache() error = %v", err)
 			}
-			cacheClient.Delete(cacheTimeoutKey)
-			if got, _ := cacheClient.Get("192.0.2.20"); got != tt.want {
+			if got, _ := cacheClient.Get("192.0.2.50"); got != tt.want {
 				t.Errorf("cached value = %q, want %q", got, tt.want)
 			}
 		})
