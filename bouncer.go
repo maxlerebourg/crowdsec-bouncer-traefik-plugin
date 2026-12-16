@@ -929,9 +929,9 @@ func appsecQuery(bouncer *Bouncer, ip string, httpReq *http.Request) (*AppSecRes
 		if err != nil {
 			return nil, fmt.Errorf("%w %w", errAppsecGetBody, err)
 		}
-		// Conserve body intact after reading it for other middlewares and service.
-		// Both readers share the one buffer: neither writes to it.
-		// A body shorter than the limit is at EOF: leave out the original, which net/http may close (#466).
+		// Restore the body; both readers only read bodyBytes. Below the limit LimitReader
+		// hit EOF, so bodyBytes replaces the original Body, which net/http may close once
+		// the response starts (#466); at the limit, the tail is still in the original Body.
 		if int64(len(bodyBytes)) < bouncer.appsecBodyLimit {
 			httpReq.Body = io.NopCloser(bytes.NewReader(bodyBytes))
 		} else {
