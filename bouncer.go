@@ -73,12 +73,10 @@ var errAppsecGetBody = errors.New("appsecQuery:GetBody")
 var (
 	isCrowdsecStreamStartup = true
 	isCrowdsecStreamHealthy = true
-	// rangeDecisions holds Range-scope decisions pulled from the stream when
-	// crowdsecStreamRanges is on. Shared like the stream ticker: one stream
-	// feeds every middleware instance.
-	rangeDecisions = ip.NewRangeSet()
-	// rangeVersion is the version of the shared range snapshot loaded from Redis.
-	rangeVersion    int64
+	// rangeDecisions holds the Range decisions when crowdsecStreamRanges is on: one stream feeds every middleware.
+	rangeDecisions = ip.NewRanges()
+	// rangesVersion is the version of the shared ranges this instance last loaded or published (with Redis).
+	rangesVersion   string
 	updateFailure   int64
 	streamTicker    *time.Ticker
 	metricsTicker   *time.Ticker
@@ -792,8 +790,10 @@ func handleStreamCache(bouncer *Bouncer) error {
 	// Instead of blocking the goroutine interval for all the secondary node,
 	// if the master service is shut down, other goroutine can take the lead
 	// because updated routine information is in the cache
+	sharedRangesOK := true
 	if bouncer.redisRanges {
-		if err := syncRangesFromCache(bouncer); err != nil {
+		var err error
+		if sharedRangesOK, err = loadSharedRanges(bouncer); err != nil {
 			return err
 		}
 	}
@@ -812,11 +812,11 @@ func handleStreamCache(bouncer *Bouncer) error {
 		isCrowdsecStreamStartup = false
 		return nil
 	}
-	startup := !isCrowdsecStreamHealthy || isCrowdsecStreamStartup
+	// A full pull also republishes shared ranges that are missing or unreadable.
+	startup := !isCrowdsecStreamHealthy || isCrowdsecStreamStartup || !sharedRangesOK
 	query := fmt.Sprintf("startup=%t", startup)
 	// LAPI returns only Ip-scope decisions unless scopes is set.
-	withRanges := bouncer.streamRanges && bouncer.crowdsecMode == configuration.StreamMode
-	if withRanges {
+	if bouncer.streamRanges {
 		query += "&scopes=ip,range"
 	}
 	streamRouteURL := url.URL{
@@ -834,9 +834,8 @@ func handleStreamCache(bouncer *Bouncer) error {
 	if err != nil {
 		return fmt.Errorf("handleStreamCache:parseBody %w", err)
 	}
-	applyStreamDecisions(bouncer, stream, withRanges, startup)
-	if bouncer.redisRanges && (startup || hasRangeDecision(stream)) {
-		publishRangesToCache(bouncer)
+	if applyStreamDecisions(bouncer, stream, startup) && bouncer.redisRanges {
+		publishRanges(bouncer)
 	}
 	bouncer.log.Debug("handleStreamCache:updated")
 	isCrowdsecStreamStartup = false
@@ -844,87 +843,59 @@ func handleStreamCache(bouncer *Bouncer) error {
 }
 
 const (
-	rangeVersionKey  = "ranges:version"
-	rangeSnapshotKey = "ranges:data"
-	rangeSnapshotTTL = 10 * 365 * 24 * 3600
+	rangesDataKey    = "ranges:data"
+	rangesVersionKey = "ranges:version"
+	rangesTTL        = 10 * 365 * 24 * 3600
 )
 
-// hasRangeDecision reports whether a stream pull added or removed a range.
-func hasRangeDecision(stream Stream) bool {
-	for _, decisions := range [][]Decision{stream.New, stream.Deleted} {
-		for _, decision := range decisions {
-			if isRangeScope(decision.Scope) {
-				return true
-			}
+// publishRanges shares this instance's range decisions with the others through Redis.
+func publishRanges(bouncer *Bouncer) {
+	version := strconv.FormatInt(time.Now().UnixNano(), 10)
+	bouncer.cacheClient.Set(rangesDataKey, rangeDecisions.Encode(version), rangesTTL)
+	bouncer.cacheClient.Set(rangesVersionKey, version, rangesTTL)
+	rangesVersion = version
+	bouncer.log.Debug(fmt.Sprintf("handleStreamCache:publishRanges version:%s ranges:%d", version, rangeDecisions.Len()))
+}
+
+// loadSharedRanges loads the ranges another instance published, when their version changed.
+// It reports false when they are missing or unreadable, so the lease holder pulls everything again.
+func loadSharedRanges(bouncer *Bouncer) (bool, error) {
+	version, err := bouncer.cacheClient.Get(rangesVersionKey)
+	if err != nil {
+		if err.Error() == cache.CacheMiss {
+			return false, nil
 		}
+		return false, fmt.Errorf("handleStreamCache:loadSharedRanges %w", err)
 	}
-	return false
+	if version == rangesVersion {
+		return true, nil
+	}
+	data, err := bouncer.cacheClient.Get(rangesDataKey)
+	if err == nil {
+		// The version inside the data, not the key: a lagging replica may serve older data.
+		version, err = rangeDecisions.Decode(data, time.Now())
+	}
+	if err != nil {
+		bouncer.log.Error("handleStreamCache:loadSharedRanges " + err.Error())
+		return false, nil //nolint:nilerr // unreadable shared ranges trigger a full pull, not a failure
+	}
+	rangesVersion = version
+	bouncer.log.Debug(fmt.Sprintf("handleStreamCache:loadSharedRanges version:%s ranges:%d", version, rangeDecisions.Len()))
+	return true, nil
 }
 
-// syncRangesFromCache loads the shared range snapshot when another instance published a newer one.
-func syncRangesFromCache(bouncer *Bouncer) error {
-	value, err := bouncer.cacheClient.GetFromWriter(rangeVersionKey)
-	if err != nil {
-		if err.Error() != cache.CacheMiss {
-			return fmt.Errorf("handleStreamCache:syncRanges %w", err)
-		}
-		rangeVersion = 0
-		isCrowdsecStreamStartup = true
-		return nil
-	}
-	version, err := strconv.ParseInt(value, 10, 64)
-	if err != nil {
-		return rebuildRanges(bouncer, "invalid version "+err.Error())
-	}
-	if version == rangeVersion {
-		return nil
-	}
-	data, err := bouncer.cacheClient.GetFromWriter(rangeSnapshotKey)
-	if err != nil && err.Error() != cache.CacheMiss {
-		return fmt.Errorf("handleStreamCache:syncRanges %w", err)
-	}
-	loaded, ranges, err := ip.DecodeSnapshot(data)
-	if err != nil {
-		return rebuildRanges(bouncer, fmt.Sprintf("version:%d %s", version, err.Error()))
-	}
-	rangeDecisions.Replace(ranges)
-	rangeVersion = loaded
-	bouncer.log.Debug(fmt.Sprintf("handleStreamCache:syncRanges version:%d ranges:%d", loaded, ranges.Len()))
-	return nil
-}
-
-// rebuildRanges keeps the current set and asks for a full pull, whose snapshot replaces the unusable one.
-func rebuildRanges(bouncer *Bouncer, reason string) error {
-	bouncer.log.Error("handleStreamCache:syncRanges " + reason)
-	isCrowdsecStreamStartup = true
-	return nil
-}
-
-// publishRangesToCache writes this instance's range set as the shared snapshot, then bumps its version.
-func publishRangesToCache(bouncer *Bouncer) {
-	version, err := bouncer.cacheClient.Incr(rangeVersionKey)
-	if err != nil {
-		bouncer.log.Error("handleStreamCache:publishRanges " + err.Error())
-		return
-	}
-	bouncer.cacheClient.Set(rangeSnapshotKey, ip.EncodeSnapshot(version, rangeDecisions), rangeSnapshotTTL)
-	rangeVersion = version
-	bouncer.log.Debug(fmt.Sprintf("handleStreamCache:publishRanges version:%d ranges:%d", version, rangeDecisions.Len()))
-}
-
-// applyStreamDecisions writes a stream pull into the IP cache and, with
-// crowdsecStreamRanges, the range set. Deletions run before additions so a
-// decision replaced within one pull is enforced.
-func applyStreamDecisions(bouncer *Bouncer, stream Stream, withRanges, startup bool) {
-	// A startup pull is the full decision list: build the range set from
-	// scratch so ranges deleted while the stream was down do not linger.
-	ranges := rangeDecisions
-	if withRanges && startup {
-		ranges = ip.NewRangeSet()
+// applyStreamDecisions writes a stream pull into the IP cache and the range decisions, and reports
+// whether the ranges changed. Deletions run before additions so a decision replaced within one pull is enforced.
+func applyStreamDecisions(bouncer *Bouncer, stream Stream, startup bool) bool {
+	rangesChanged := bouncer.streamRanges && startup
+	if rangesChanged {
+		// A startup pull is the full list: ranges deleted while the stream was down must go.
+		rangeDecisions.Clear()
 	}
 	for _, decision := range stream.Deleted {
-		if withRanges && isRangeScope(decision.Scope) {
-			ranges.Delete(decision.Value, decision.Type)
+		if bouncer.streamRanges && isRangeScope(decision.Scope) {
+			rangeDecisions.Delete(decision.Value, decision.Type)
+			rangesChanged = true
 			continue
 		}
 		key := ip.Canonical(decision.Value)
@@ -939,9 +910,11 @@ func applyStreamDecisions(bouncer *Bouncer, stream Stream, withRanges, startup b
 		if err != nil || value == "" {
 			continue
 		}
-		if withRanges && isRangeScope(decision.Scope) {
-			if rangeErr := ranges.Add(decision.Value, decision.Type, value, duration); rangeErr != nil {
-				bouncer.log.Info("handleStreamCache:range " + rangeErr.Error())
+		if bouncer.streamRanges && isRangeScope(decision.Scope) {
+			rangesChanged = true
+			d := ip.Range{CIDR: decision.Value, Type: decision.Type, Value: value, Expires: time.Now().Add(duration)}
+			if err := rangeDecisions.Set(d); err != nil {
+				bouncer.log.Info("handleStreamCache:range " + err.Error())
 			}
 			continue
 		}
@@ -955,9 +928,10 @@ func applyStreamDecisions(bouncer *Bouncer, stream Stream, withRanges, startup b
 	if skipped > 0 {
 		bouncer.log.Info(fmt.Sprintf("handleStreamCache:skipped %d decisions whose value is not an IP", skipped))
 	}
-	if withRanges && startup {
-		rangeDecisions.Replace(ranges)
+	if rangesChanged {
+		rangeDecisions.Rebuild(time.Now())
 	}
+	return rangesChanged
 }
 
 // serveRangeDecision answers the request when crowdsecStreamRanges is on and
@@ -966,7 +940,7 @@ func (bouncer *Bouncer) serveRangeDecision(rw http.ResponseWriter, req *http.Req
 	if !bouncer.streamRanges {
 		return false
 	}
-	remediation, inRange := rangeDecisions.Get(remoteIP)
+	remediation, inRange := rangeDecisions.Get(remoteIP, time.Now())
 	if !inRange {
 		return false
 	}

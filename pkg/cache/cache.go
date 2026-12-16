@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"strconv"
 	"sync"
 	"sync/atomic"
 
@@ -55,26 +54,16 @@ func (localCache) delete(key string) {
 const maxLoggedValue = 64
 
 //nolint:gochecknoglobals
-var localAtomic sync.Mutex
+var localSetNX sync.Mutex
 
 func (lc localCache) setNX(key, value string, duration int64) (bool, error) {
-	localAtomic.Lock()
-	defer localAtomic.Unlock()
+	localSetNX.Lock()
+	defer localSetNX.Unlock()
 	if _, err := lc.get(key); err == nil {
 		return false, nil
 	}
 	cache.Set(key, value, duration)
 	return true, nil
-}
-
-func (lc localCache) incr(key string) (int64, error) {
-	localAtomic.Lock()
-	defer localAtomic.Unlock()
-	current, _ := lc.get(key)
-	n, _ := strconv.ParseInt(current, 10, 64)
-	n++
-	cache.Set(key, strconv.FormatInt(n, 10), 10*365*24*3600)
-	return n, nil
 }
 
 type redisCache struct {
@@ -94,11 +83,7 @@ func (rc *redisCache) nextReader() *simpleredis.SimpleRedis {
 }
 
 func (rc *redisCache) get(key string) (string, error) {
-	return readRedis(rc.nextReader(), key)
-}
-
-func readRedis(client *simpleredis.SimpleRedis, key string) (string, error) {
-	value, err := client.Get(key)
+	value, err := rc.nextReader().Get(key)
 	if err != nil {
 		switch err.Error() {
 		case simpleredis.RedisMiss:
@@ -122,13 +107,8 @@ func (rc *redisCache) set(key, value string, duration int64) {
 	}
 }
 
-// setNX and incr go to the writer: they must see the latest value.
 func (rc *redisCache) setNX(key, value string, duration int64) (bool, error) {
 	return rc.writer.SetNX(key, []byte(value), duration)
-}
-
-func (rc *redisCache) incr(key string) (int64, error) {
-	return rc.writer.Incr(key)
 }
 
 func (rc *redisCache) delete(key string) {
@@ -142,7 +122,6 @@ type cacheInterface interface {
 	get(key string) (string, error)
 	delete(key string)
 	setNX(key, value string, duration int64) (bool, error)
-	incr(key string) (int64, error)
 }
 
 // Client Cache client.
@@ -195,17 +174,4 @@ func (c *Client) Set(key string, value string, duration int64) {
 // SetNX sets key only when it does not exist yet, and reports whether it did.
 func (c *Client) SetNX(key, value string, duration int64) (bool, error) {
 	return c.cache.setNX(key, value, duration)
-}
-
-// Incr increments the integer stored at key and returns the new value.
-func (c *Client) Incr(key string) (int64, error) {
-	return c.cache.incr(key)
-}
-
-// GetFromWriter reads key from the primary, for values a replica may serve stale.
-func (c *Client) GetFromWriter(key string) (string, error) {
-	if rc, ok := c.cache.(*redisCache); ok {
-		return readRedis(rc.writer, key)
-	}
-	return c.cache.get(key)
 }

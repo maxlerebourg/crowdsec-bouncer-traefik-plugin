@@ -589,9 +589,7 @@ func GetTLSConfigCrowdsec(config *Config, log *slog.Logger, isAppsec bool) (*tls
 	return getTLSConfig(config, log, prefix, config.CrowdsecLapiScheme, config.CrowdsecLapiTLSInsecureVerify)
 }
 
-// validateStreamRanges checks CrowdsecStreamRanges: Range decisions are held
-// in the memory of the instance that pulls the stream, so they need stream
-// mode and the local cache (with Redis only the stream leader would hold them).
+// validateStreamRanges checks CrowdsecStreamRanges: Range decisions come from the stream, so they need stream mode.
 func validateStreamRanges(config *Config) error {
 	if !config.CrowdsecStreamRanges {
 		return nil
