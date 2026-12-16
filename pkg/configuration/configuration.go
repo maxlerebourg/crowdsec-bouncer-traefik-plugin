@@ -599,8 +599,5 @@ func validateStreamRanges(config *Config) error {
 	if config.CrowdsecMode != StreamMode {
 		return fmt.Errorf("crowdsecStreamRanges: only supported in %s mode, got %q", StreamMode, config.CrowdsecMode)
 	}
-	if config.RedisCacheEnabled {
-		return errors.New("crowdsecStreamRanges: not supported with redisCacheEnabled")
-	}
 	return nil
 }

@@ -41,7 +41,7 @@ func newRangeStreamBouncer(t *testing.T, ranges bool, body string, gotQuery *ato
 	// randomizes it): drop the stream lease and every key these tests use.
 	keys := []string{
 		cacheTimeoutKey, "192.0.2.10", "192.0.2.20", "192.0.2.30", "192.0.2.40",
-		"203.0.113.0/24", "198.51.100.0/24",
+		"203.0.113.0/24", "198.51.100.0/24", rangeVersionKey, rangeSnapshotKey,
 	}
 	clearKeys := func() {
 		for _, key := range keys {
@@ -51,7 +51,11 @@ func newRangeStreamBouncer(t *testing.T, ranges bool, body string, gotQuery *ato
 	clearKeys()
 	t.Cleanup(clearKeys)
 	rangeDecisions.Replace(ip.NewRangeSet())
-	t.Cleanup(func() { rangeDecisions.Replace(ip.NewRangeSet()) })
+	rangeVersion = 0
+	t.Cleanup(func() {
+		rangeDecisions.Replace(ip.NewRangeSet())
+		rangeVersion = 0
+	})
 	return &Bouncer{
 		crowdsecScheme:      serverURL.Scheme,
 		crowdsecHost:        serverURL.Host,
@@ -70,8 +74,9 @@ func TestHandleStreamCacheRanges(t *testing.T) {
 	var q atomic.Value
 	bouncer := newRangeStreamBouncer(t, true, rangeStreamBody, &q)
 	_ = rangeDecisions.Add("198.51.100.0/24", cache.BannedValue, time.Hour)
+	previous := isCrowdsecStreamStartup
 	isCrowdsecStreamStartup = false
-	t.Cleanup(func() { isCrowdsecStreamStartup = true })
+	t.Cleanup(func() { isCrowdsecStreamStartup = previous })
 
 	if err := handleStreamCache(bouncer); err != nil {
 		t.Fatalf("handleStreamCache: %v", err)
@@ -134,6 +139,63 @@ func TestHandleStreamCacheRangesStartupResync(t *testing.T) {
 
 // TestServeHTTPBlocksRangeDecision: a client inside a banned range is
 // blocked even though its own IP has no decision; others pass.
+func TestHandleStreamCacheSharesRanges(t *testing.T) {
+	var q atomic.Value
+	body := `{"new":[{"value":"203.0.113.0/24","type":"ban","scope":"Range","duration":"1h"}],"deleted":[]}`
+	bouncer := newRangeStreamBouncer(t, true, body, &q)
+	bouncer.redisRanges = true
+	if err := handleStreamCache(bouncer); err != nil {
+		t.Fatalf("lease holder: %v", err)
+	}
+	if v, err := bouncer.cacheClient.GetFromWriter(rangeVersionKey); err != nil || v != "1" {
+		t.Fatalf("version = %q %v, want 1", v, err)
+	}
+	// Another instance: empty set, lease already taken, so it must load the snapshot.
+	rangeDecisions.Replace(ip.NewRangeSet())
+	rangeVersion = 0
+	q.Store("")
+	if err := handleStreamCache(bouncer); err != nil {
+		t.Fatalf("follower: %v", err)
+	}
+	if got, _ := q.Load().(string); got != "" {
+		t.Fatalf("follower pulled the stream: %q", got)
+	}
+	if v, ok := rangeDecisions.Get("203.0.113.9"); !ok || v != cache.BannedValue {
+		t.Fatalf("follower range = %q %v, want banned", v, ok)
+	}
+	if rangeVersion != 1 {
+		t.Fatalf("follower version = %d, want 1", rangeVersion)
+	}
+}
+
+func TestHandleStreamCacheKeepsTheSnapshotWithoutRangeChanges(t *testing.T) {
+	var q atomic.Value
+	bouncer := newRangeStreamBouncer(t, true, `{"new":[{"value":"192.0.2.10","type":"ban","scope":"Ip","duration":"1h"}],"deleted":[]}`, &q)
+	bouncer.redisRanges = true
+	previous := isCrowdsecStreamStartup
+	isCrowdsecStreamStartup = false
+	t.Cleanup(func() { isCrowdsecStreamStartup = previous })
+	if err := handleStreamCache(bouncer); err != nil {
+		t.Fatalf("pull: %v", err)
+	}
+	if _, err := bouncer.cacheClient.GetFromWriter(rangeVersionKey); err == nil {
+		t.Fatal("an Ip-only delta published a range snapshot")
+	}
+}
+
+func TestHandleStreamCacheRejectsABadRangeVersion(t *testing.T) {
+	var q atomic.Value
+	bouncer := newRangeStreamBouncer(t, true, `{"new":[],"deleted":[]}`, &q)
+	bouncer.redisRanges = true
+	bouncer.cacheClient.Set(rangeVersionKey, "garbage", 60)
+	if err := handleStreamCache(bouncer); err == nil {
+		t.Fatal("want an error: a delta must not be applied to a set that failed to sync")
+	}
+	if got, _ := q.Load().(string); got != "" {
+		t.Fatalf("pulled the stream after a failed sync: %q", got)
+	}
+}
+
 func TestServeHTTPBlocksRangeDecision(t *testing.T) {
 	log := logger.New("ERROR", "")
 	cacheClient := &cache.Client{}
@@ -197,7 +259,7 @@ func TestValidateStreamRanges(t *testing.T) {
 	cfg.CrowdsecMode = configuration.StreamMode
 	cfg.RedisCacheEnabled = true
 	cfg.RedisCacheHost = "redis:6379"
-	if err := configuration.ValidateParams(cfg, log); err == nil {
-		t.Fatal("want an error: ranges with the redis cache")
+	if err := configuration.ValidateParams(cfg, log); err != nil {
+		t.Fatalf("ranges with the redis cache: %v", err)
 	}
 }
