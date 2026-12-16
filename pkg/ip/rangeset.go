@@ -126,12 +126,12 @@ func (rs *RangeSet) Get(ipStr string) (string, bool) {
 	if parsed == nil {
 		return "", false
 	}
+	rs.mu.RLock()
+	defer rs.mu.RUnlock()
 	fam, addr, bits := rs.v6, parsed.To16(), bitsIPv6
 	if v4 := parsed.To4(); v4 != nil {
 		fam, addr, bits = rs.v4, v4, bitsIPv4
 	}
-	rs.mu.RLock()
-	defer rs.mu.RUnlock()
 	now := rs.now()
 	found := ""
 	for _, l := range fam.lens {
