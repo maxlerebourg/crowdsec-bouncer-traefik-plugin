@@ -793,7 +793,6 @@ func handleStreamCache(bouncer *Bouncer) error {
 	// if the master service is shut down, other goroutine can take the lead
 	// because updated routine information is in the cache
 	if bouncer.redisRanges {
-		// Pulling a delta onto a stale set and publishing it would drop the ranges other instances pulled.
 		if err := syncRangesFromCache(bouncer); err != nil {
 			return err
 		}
@@ -866,29 +865,38 @@ func hasRangeDecision(stream Stream) bool {
 func syncRangesFromCache(bouncer *Bouncer) error {
 	value, err := bouncer.cacheClient.GetFromWriter(rangeVersionKey)
 	if err != nil {
-		if err.Error() == cache.CacheMiss {
-			return nil
+		if err.Error() != cache.CacheMiss {
+			return fmt.Errorf("handleStreamCache:syncRanges %w", err)
 		}
-		return fmt.Errorf("handleStreamCache:syncRanges %w", err)
+		rangeVersion = 0
+		isCrowdsecStreamStartup = true
+		return nil
 	}
 	version, err := strconv.ParseInt(value, 10, 64)
 	if err != nil {
-		return fmt.Errorf("handleStreamCache:syncRanges version %w", err)
+		return rebuildRanges(bouncer, "invalid version "+err.Error())
 	}
 	if version == rangeVersion {
 		return nil
 	}
 	data, err := bouncer.cacheClient.GetFromWriter(rangeSnapshotKey)
-	if err != nil {
-		return fmt.Errorf("handleStreamCache:syncRanges snapshot %w", err)
+	if err != nil && err.Error() != cache.CacheMiss {
+		return fmt.Errorf("handleStreamCache:syncRanges %w", err)
 	}
 	loaded, ranges, err := ip.DecodeSnapshot(data)
 	if err != nil {
-		return fmt.Errorf("handleStreamCache:syncRanges %w", err)
+		return rebuildRanges(bouncer, fmt.Sprintf("version:%d %s", version, err.Error()))
 	}
 	rangeDecisions.Replace(ranges)
 	rangeVersion = loaded
 	bouncer.log.Debug(fmt.Sprintf("handleStreamCache:syncRanges version:%d ranges:%d", loaded, ranges.Len()))
+	return nil
+}
+
+// rebuildRanges keeps the current set and asks for a full pull, whose snapshot replaces the unusable one.
+func rebuildRanges(bouncer *Bouncer, reason string) error {
+	bouncer.log.Error("handleStreamCache:syncRanges " + reason)
+	isCrowdsecStreamStartup = true
 	return nil
 }
 

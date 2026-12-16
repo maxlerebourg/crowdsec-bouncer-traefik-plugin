@@ -175,24 +175,68 @@ func TestHandleStreamCacheKeepsTheSnapshotWithoutRangeChanges(t *testing.T) {
 	previous := isCrowdsecStreamStartup
 	isCrowdsecStreamStartup = false
 	t.Cleanup(func() { isCrowdsecStreamStartup = previous })
+	bouncer.cacheClient.Set(rangeVersionKey, "1", 60)
+	bouncer.cacheClient.Set(rangeSnapshotKey, ip.EncodeSnapshot(1, ip.NewRangeSet()), 60)
 	if err := handleStreamCache(bouncer); err != nil {
 		t.Fatalf("pull: %v", err)
 	}
-	if _, err := bouncer.cacheClient.GetFromWriter(rangeVersionKey); err == nil {
-		t.Fatal("an Ip-only delta published a range snapshot")
+	if v, _ := bouncer.cacheClient.GetFromWriter(rangeVersionKey); v != "1" {
+		t.Fatalf("version = %q: an Ip-only delta published a range snapshot", v)
 	}
 }
 
-func TestHandleStreamCacheRejectsABadRangeVersion(t *testing.T) {
+func TestHandleStreamCacheRebuildsACorruptSnapshot(t *testing.T) {
+	var q atomic.Value
+	body := `{"new":[{"value":"203.0.113.0/24","type":"ban","scope":"Range","duration":"1h"}],"deleted":[]}`
+	bouncer := newRangeStreamBouncer(t, true, body, &q)
+	bouncer.redisRanges = true
+	previous := isCrowdsecStreamStartup
+	isCrowdsecStreamStartup = false
+	t.Cleanup(func() { isCrowdsecStreamStartup = previous })
+	bouncer.cacheClient.Set(rangeVersionKey, "5", 60)
+	bouncer.cacheClient.Set(rangeSnapshotKey, "garbage", 60)
+	if err := handleStreamCache(bouncer); err != nil {
+		t.Fatalf("a corrupt snapshot must not fail the pull: %v", err)
+	}
+	if got, _ := q.Load().(string); !strings.Contains(got, "startup=true") {
+		t.Fatalf("query = %q, want a full pull", got)
+	}
+	data, _ := bouncer.cacheClient.GetFromWriter(rangeSnapshotKey)
+	version, ranges, err := ip.DecodeSnapshot(data)
+	if err != nil || version != 6 {
+		t.Fatalf("republished snapshot = %d %v, want version 6", version, err)
+	}
+	if _, ok := ranges.Get("203.0.113.9"); !ok {
+		t.Fatal("republished snapshot lacks the range")
+	}
+}
+
+func TestHandleStreamCacheKeepsRangesWhenTheSnapshotIsEvicted(t *testing.T) {
 	var q atomic.Value
 	bouncer := newRangeStreamBouncer(t, true, `{"new":[],"deleted":[]}`, &q)
 	bouncer.redisRanges = true
-	bouncer.cacheClient.Set(rangeVersionKey, "garbage", 60)
-	if err := handleStreamCache(bouncer); err == nil {
-		t.Fatal("want an error: a delta must not be applied to a set that failed to sync")
+	previous := isCrowdsecStreamStartup
+	t.Cleanup(func() { isCrowdsecStreamStartup = previous })
+	_ = rangeDecisions.Add("203.0.113.0/24", cache.BannedValue, time.Hour)
+	rangeVersion = 3
+	// Another instance holds the lease: this one must keep serving its set.
+	bouncer.cacheClient.Set(cacheTimeoutKey, cache.NoBannedValue, 60)
+	if err := handleStreamCache(bouncer); err != nil {
+		t.Fatalf("follower: %v", err)
 	}
-	if got, _ := q.Load().(string); got != "" {
-		t.Fatalf("pulled the stream after a failed sync: %q", got)
+	if _, ok := rangeDecisions.Get("203.0.113.9"); !ok {
+		t.Fatal("follower dropped its ranges")
+	}
+	// Once it gets the lease, it rebuilds the snapshot from a full pull.
+	bouncer.cacheClient.Delete(cacheTimeoutKey)
+	if err := handleStreamCache(bouncer); err != nil {
+		t.Fatalf("lease holder: %v", err)
+	}
+	if got, _ := q.Load().(string); !strings.Contains(got, "startup=true") {
+		t.Fatalf("query = %q, want a full pull", got)
+	}
+	if v, err := bouncer.cacheClient.GetFromWriter(rangeVersionKey); err != nil || v != "1" {
+		t.Fatalf("version = %q %v, want 1", v, err)
 	}
 }
 
