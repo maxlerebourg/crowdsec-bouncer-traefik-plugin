@@ -25,6 +25,13 @@ body() {
 
   echo "[$SCENARIO] remediationFallback: ignore -> a ban is still a ban (403)"
   assert_status "http://127.0.0.1:${WEB_PORT}/ignore" 403 -H "X-Forwarded-For: 10.0.0.4"
+
+  echo "[$SCENARIO] one IP on every router: the shared cache keeps the decision, each middleware applies its fallback"
+  lapi_add_decision 10.0.0.5 throttle 5m
+  assert_status "http://127.0.0.1:${WEB_PORT}/ignore" 200 -H "X-Forwarded-For: 10.0.0.5"
+  assert_status "http://127.0.0.1:${WEB_PORT}/ban" 403 -H "X-Forwarded-For: 10.0.0.5"
+  assert_body_contains "http://127.0.0.1:${WEB_PORT}/captcha" "E2E_CAPTCHA_PAGE_MARKER" -H "X-Forwarded-For: 10.0.0.5"
+  assert_status "http://127.0.0.1:${WEB_PORT}/ignore" 200 -H "X-Forwarded-For: 10.0.0.5"
 }
 
 run_scenario "$SCENARIO" "$HERE" body
