@@ -73,7 +73,7 @@ func newRangeStreamBouncer(t *testing.T, ranges bool, body string, gotQuery *ato
 func TestHandleStreamCacheRanges(t *testing.T) {
 	var q atomic.Value
 	bouncer := newRangeStreamBouncer(t, true, rangeStreamBody, &q)
-	_ = rangeDecisions.Add("198.51.100.0/24", cache.BannedValue, time.Hour)
+	_ = rangeDecisions.Add("198.51.100.0/24", "ban", cache.BannedValue, time.Hour)
 	previous := isCrowdsecStreamStartup
 	isCrowdsecStreamStartup = false
 	t.Cleanup(func() { isCrowdsecStreamStartup = previous })
@@ -120,7 +120,7 @@ func TestHandleStreamCacheRangesStartupResync(t *testing.T) {
 	var q atomic.Value
 	bouncer := newRangeStreamBouncer(t, true, `{"deleted": [], "new": [
 		{"type": "ban", "scope": "Range", "value": "203.0.113.0/24", "duration": "1h"}]}`, &q)
-	_ = rangeDecisions.Add("192.0.2.0/24", cache.BannedValue, time.Hour)
+	_ = rangeDecisions.Add("192.0.2.0/24", "ban", cache.BannedValue, time.Hour)
 	isCrowdsecStreamStartup = true
 
 	if err := handleStreamCache(bouncer); err != nil {
@@ -217,7 +217,7 @@ func TestHandleStreamCacheKeepsRangesWhenTheSnapshotIsEvicted(t *testing.T) {
 	bouncer.redisRanges = true
 	previous := isCrowdsecStreamStartup
 	t.Cleanup(func() { isCrowdsecStreamStartup = previous })
-	_ = rangeDecisions.Add("203.0.113.0/24", cache.BannedValue, time.Hour)
+	_ = rangeDecisions.Add("203.0.113.0/24", "ban", cache.BannedValue, time.Hour)
 	rangeVersion = 3
 	// Another instance holds the lease: this one must keep serving its set.
 	bouncer.cacheClient.Set(cacheTimeoutKey, cache.NoBannedValue, 60)
@@ -246,7 +246,7 @@ func TestServeHTTPBlocksRangeDecision(t *testing.T) {
 	cacheClient.New(log, false, "", nil, "", "")
 	rangeDecisions.Replace(ip.NewRangeSet())
 	t.Cleanup(func() { rangeDecisions.Replace(ip.NewRangeSet()) })
-	_ = rangeDecisions.Add("203.0.113.0/24", cache.BannedValue, time.Hour)
+	_ = rangeDecisions.Add("203.0.113.0/24", "ban", cache.BannedValue, time.Hour)
 
 	checker, err := ip.NewChecker(log, []string{})
 	if err != nil {

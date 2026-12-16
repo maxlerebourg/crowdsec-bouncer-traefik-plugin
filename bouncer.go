@@ -924,7 +924,7 @@ func applyStreamDecisions(bouncer *Bouncer, stream Stream, withRanges, startup b
 	}
 	for _, decision := range stream.Deleted {
 		if withRanges && isRangeScope(decision.Scope) {
-			ranges.Delete(decision.Value)
+			ranges.Delete(decision.Value, decision.Type)
 			continue
 		}
 		key := ip.Canonical(decision.Value)
@@ -940,7 +940,7 @@ func applyStreamDecisions(bouncer *Bouncer, stream Stream, withRanges, startup b
 			continue
 		}
 		if withRanges && isRangeScope(decision.Scope) {
-			if rangeErr := ranges.Add(decision.Value, value, duration); rangeErr != nil {
+			if rangeErr := ranges.Add(decision.Value, decision.Type, value, duration); rangeErr != nil {
 				bouncer.log.Info("handleStreamCache:range " + rangeErr.Error())
 			}
 			continue

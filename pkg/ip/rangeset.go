@@ -17,10 +17,17 @@ const (
 	banValue = "t"
 )
 
-type rangeEntry struct {
-	value   string
-	expires time.Time
+// rangeDecision is one LAPI decision on a network, kept apart from the others on it.
+type rangeDecision struct {
+	cidr         string
+	decisionType string
+	value        string
+	expires      time.Time
 }
+
+// rangeEntry holds the decisions on one network, keyed like LAPI deduplicates
+// them (value as sent, type): a deletion only removes its own decision.
+type rangeEntry map[string]rangeDecision
 
 // rangeFamily indexes one address family by prefix length, then by the
 // masked network bytes, so a lookup costs one map read per prefix length in
@@ -72,8 +79,8 @@ func (rs *RangeSet) parseRange(cidr string) (*rangeFamily, int, string, error) {
 	return rs.v6, ones, string(network.IP.To16()), nil
 }
 
-// Add stores a range decision with its remediation value for duration.
-func (rs *RangeSet) Add(cidr, value string, duration time.Duration) error {
+// Add stores a range decision of decisionType with its remediation value for duration.
+func (rs *RangeSet) Add(cidr, decisionType, value string, duration time.Duration) error {
 	if duration <= 0 {
 		return errors.New("range decision needs a positive duration")
 	}
@@ -89,15 +96,21 @@ func (rs *RangeSet) Add(cidr, value string, duration time.Duration) error {
 		fam.byLen[ones] = m
 		fam.refreshLens()
 	}
-	if _, exists := m[key]; !exists {
+	entry, ok := m[key]
+	if !ok {
+		entry = rangeEntry{}
+		m[key] = entry
+	}
+	id := cidr + " " + decisionType
+	if _, exists := entry[id]; !exists {
 		rs.n++
 	}
-	m[key] = rangeEntry{value: value, expires: rs.now().Add(duration)}
+	entry[id] = rangeDecision{cidr: cidr, decisionType: decisionType, value: value, expires: rs.now().Add(duration)}
 	return nil
 }
 
-// Delete removes a range decision. Unknown or malformed values are ignored.
-func (rs *RangeSet) Delete(cidr string) {
+// Delete removes the decision of decisionType on cidr. Unknown or malformed values are ignored.
+func (rs *RangeSet) Delete(cidr, decisionType string) {
 	rs.mu.Lock()
 	defer rs.mu.Unlock()
 	fam, ones, key, err := rs.parseRange(cidr)
@@ -108,11 +121,20 @@ func (rs *RangeSet) Delete(cidr string) {
 	if !ok {
 		return
 	}
-	if _, exists := m[key]; !exists {
+	entry, ok := m[key]
+	if !ok {
+		return
+	}
+	id := cidr + " " + decisionType
+	if _, exists := entry[id]; !exists {
+		return
+	}
+	delete(entry, id)
+	rs.n--
+	if len(entry) > 0 {
 		return
 	}
 	delete(m, key)
-	rs.n--
 	if len(m) == 0 {
 		delete(fam.byLen, ones)
 		fam.refreshLens()
@@ -135,19 +157,20 @@ func (rs *RangeSet) Get(ipStr string) (string, bool) {
 	now := rs.now()
 	found := ""
 	for _, l := range fam.lens {
-		e, ok := fam.byLen[l][string(addr.Mask(net.CIDRMask(l, bits)))]
-		if !ok || !now.Before(e.expires) {
-			continue
+		for _, d := range fam.byLen[l][string(addr.Mask(net.CIDRMask(l, bits)))] {
+			if !now.Before(d.expires) {
+				continue
+			}
+			if d.value == banValue {
+				return banValue, true
+			}
+			found = d.value
 		}
-		if e.value == banValue {
-			return banValue, true
-		}
-		found = e.value
 	}
 	return found, found != ""
 }
 
-// Len is the number of stored ranges, expired ones included.
+// Len is the number of stored range decisions, expired ones included.
 func (rs *RangeSet) Len() int {
 	rs.mu.RLock()
 	defer rs.mu.RUnlock()
