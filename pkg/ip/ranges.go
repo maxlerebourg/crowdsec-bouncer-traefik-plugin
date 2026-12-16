@@ -113,13 +113,12 @@ func (r *Ranges) Encode(version string) string {
 	return b.String()
 }
 
-// Decode replaces the decisions with those written by Encode, rebuilds the index and returns the version.
-// On error the decisions are left unchanged.
-func (r *Ranges) Decode(data string, now time.Time) (string, error) {
+// Decode replaces the decisions with those written by Encode with this version, and rebuilds the index.
+// On error, including another version, the decisions are left unchanged.
+func (r *Ranges) Decode(data, version string, now time.Time) error {
 	lines := strings.Split(data, "\n")
-	version, ok := strings.CutPrefix(lines[0], snapshotHeader)
-	if !ok {
-		return "", errors.New("ranges: not a range snapshot")
+	if lines[0] != snapshotHeader+version {
+		return errors.New("ranges: not the range snapshot of version " + version)
 	}
 	decisions := map[string]Range{}
 	for _, line := range lines[1:] {
@@ -128,11 +127,11 @@ func (r *Ranges) Decode(data string, now time.Time) (string, error) {
 		}
 		f := strings.Fields(line)
 		if len(f) != 4 {
-			return "", fmt.Errorf("ranges: bad line %q", line)
+			return fmt.Errorf("ranges: bad line %q", line)
 		}
 		expires, err := strconv.ParseInt(f[3], 10, 64)
 		if err != nil {
-			return "", fmt.Errorf("ranges: bad line %q", line)
+			return fmt.Errorf("ranges: bad line %q", line)
 		}
 		decisions[f[0]+" "+f[1]] = Range{CIDR: f[0], Type: f[1], Value: f[2], Expires: time.Unix(expires, 0)}
 	}
@@ -140,7 +139,7 @@ func (r *Ranges) Decode(data string, now time.Time) (string, error) {
 	r.decisions = decisions
 	r.mu.Unlock()
 	r.Rebuild(now)
-	return version, nil
+	return nil
 }
 
 // rangeIndex groups ranges by prefix length, then by network address: finding those

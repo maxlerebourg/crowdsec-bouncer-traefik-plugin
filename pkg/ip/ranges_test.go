@@ -108,9 +108,8 @@ func TestRangesSnapshot(t *testing.T) {
 		captcha("2001:db8::/32"), ban("198.51.100.0/24", time.Minute))
 	later := testNow().Add(2 * time.Minute)
 	got := NewRanges()
-	version, err := got.Decode(r.Encode("42"), later)
-	if err != nil || version != "42" {
-		t.Fatalf("decode = %q %v", version, err)
+	if err := got.Decode(r.Encode("42"), "42", later); err != nil {
+		t.Fatalf("decode: %v", err)
 	}
 	if got.Len() != 3 {
 		t.Fatalf("len = %d, want 3: the expired range is dropped", got.Len())
@@ -124,8 +123,9 @@ func TestRangesSnapshot(t *testing.T) {
 
 func TestRangesDecodeRejectsGarbage(t *testing.T) {
 	r := newTestRanges(t, ban("192.0.2.0/24", time.Hour))
-	for _, data := range []string{"", "garbage", snapshotHeader + "1\n192.0.2.0/24 ban t\n", snapshotHeader + "1\n192.0.2.0/24 ban t x\n"} {
-		if _, err := r.Decode(data, testNow()); err == nil {
+	// Data of another version is rejected too: it may be what a failed write left behind.
+	for _, data := range []string{"", "garbage", r.Encode("2"), snapshotHeader + "1\n192.0.2.0/24 ban t\n", snapshotHeader + "1\n192.0.2.0/24 ban t x\n"} {
+		if err := r.Decode(data, "1", testNow()); err == nil {
 			t.Fatalf("%q: want an error", data)
 		}
 	}

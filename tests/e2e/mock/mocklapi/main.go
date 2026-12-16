@@ -15,10 +15,12 @@ import (
 	"bufio"
 	"encoding/json"
 	"flag"
+	"fmt"
 	"io"
 	"log"
 	"net"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 )
@@ -56,14 +58,14 @@ func list(m map[string]Decision) []Decision {
 	return out
 }
 
-// --- Redis mock (inline-command wire format, as spoken by simpleredis) ---
+// --- Redis mock (RESP arrays, as sent by simpleredis) ---
 
 // serveRedis is a hardcoded stand-in. When verdicts is true it plays a replica
-// that holds decisions: every line is scanned for known IPs, 1.2.3.4 → "f"
-// (clean), 1.2.3.5 → "t" (banned); any other GET is a miss ($-1). When verdicts
-// is false it plays the primary and answers every GET with a miss, so a
-// scenario can prove reads are served from the replica and not the primary.
-// SET, DEL, AUTH, SELECT get +OK (they don't read the response anyway).
+// that holds decisions: GET 1.2.3.4 → "f" (clean), GET 1.2.3.5 → "t" (banned);
+// any other GET is a miss ($-1). When verdicts is false it plays the primary and
+// answers every GET with a miss, so a scenario can prove reads are served from
+// the replica and not the primary. SET (NX included: no key is ever held), AUTH
+// and SELECT get +OK, DEL gets :1.
 func serveRedis(addr string, verdicts bool) {
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
@@ -80,23 +82,62 @@ func serveRedis(addr string, verdicts bool) {
 			defer conn.Close()
 			rd := bufio.NewReader(conn)
 			for {
-				line, _, err := rd.ReadLine()
+				args, err := readRedisCommand(rd)
 				if err != nil {
 					return
 				}
-				s := string(line)
-				switch {
-				case verdicts && strings.Contains(s, "1.2.3.4"):
-					conn.Write([]byte("$1\r\nf\r\n"))
-				case verdicts && strings.Contains(s, "1.2.3.5"):
-					conn.Write([]byte("$1\r\nt\r\n"))
-				case strings.HasPrefix(strings.ToUpper(s), "GET "):
-					conn.Write([]byte("$-1\r\n"))
-				default:
-					conn.Write([]byte("+OK\r\n"))
-				}
+				conn.Write([]byte(redisReply(args, verdicts)))
 			}
 		}(conn)
+	}
+}
+
+// readRedisCommand reads one RESP array of bulk strings: *N, then N times $len and the bytes.
+func readRedisCommand(rd *bufio.Reader) ([]string, error) {
+	line, err := rd.ReadString('\n')
+	if err != nil {
+		return nil, err
+	}
+	n, err := strconv.Atoi(strings.TrimPrefix(strings.TrimSpace(line), "*"))
+	if err != nil {
+		return nil, fmt.Errorf("redis mock: not a RESP array: %q", line)
+	}
+	args := make([]string, 0, n)
+	for i := 0; i < n; i++ {
+		header, err := rd.ReadString('\n')
+		if err != nil {
+			return nil, err
+		}
+		size, err := strconv.Atoi(strings.TrimPrefix(strings.TrimSpace(header), "$"))
+		if err != nil {
+			return nil, fmt.Errorf("redis mock: not a bulk string: %q", header)
+		}
+		buf := make([]byte, size+2)
+		if _, err := io.ReadFull(rd, buf); err != nil {
+			return nil, err
+		}
+		args = append(args, string(buf[:size]))
+	}
+	return args, nil
+}
+
+func redisReply(args []string, verdicts bool) string {
+	if len(args) == 0 {
+		return "-ERR empty command\r\n"
+	}
+	switch strings.ToUpper(args[0]) {
+	case "GET":
+		switch {
+		case verdicts && len(args) > 1 && args[1] == "1.2.3.4":
+			return "$1\r\nf\r\n"
+		case verdicts && len(args) > 1 && args[1] == "1.2.3.5":
+			return "$1\r\nt\r\n"
+		}
+		return "$-1\r\n"
+	case "DEL":
+		return ":1\r\n"
+	default:
+		return "+OK\r\n"
 	}
 }
 

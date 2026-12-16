@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"text/template"
 	"time"
@@ -77,6 +78,7 @@ var (
 	rangeDecisions = ip.NewRanges()
 	// rangesVersion is the version of the shared ranges this instance last loaded or published (with Redis).
 	rangesVersion   string
+	streamUpdate    sync.Mutex
 	updateFailure   int64
 	streamTicker    *time.Ticker
 	metricsTicker   *time.Ticker
@@ -641,6 +643,12 @@ func (bouncer *Bouncer) handleAppsecResponseServeHTTP(rw http.ResponseWriter, re
 }
 
 func handleStreamTicker(bouncer *Bouncer) {
+	// Ticks start a goroutine each: skip one while the previous update still runs.
+	if !streamUpdate.TryLock() {
+		bouncer.log.Debug("handleStreamTicker:previousUpdateRunning")
+		return
+	}
+	defer streamUpdate.Unlock()
 	if err := handleStreamCache(bouncer); err != nil {
 		bouncer.log.Warn(fmt.Sprintf("handleStreamTicker updateFailure:%d isCrowdsecStreamHealthy:%t %s", updateFailure, isCrowdsecStreamHealthy, err.Error()))
 		if bouncer.updateMaxFailure != -1 && updateFailure >= bouncer.updateMaxFailure && isCrowdsecStreamHealthy {
@@ -790,22 +798,22 @@ func handleStreamCache(bouncer *Bouncer) error {
 	// Instead of blocking the goroutine interval for all the secondary node,
 	// if the master service is shut down, other goroutine can take the lead
 	// because updated routine information is in the cache
-	sharedRangesOK := true
-	if bouncer.redisRanges {
-		var err error
-		if sharedRangesOK, err = loadSharedRanges(bouncer); err != nil {
-			return err
-		}
-	}
 	// To avoid every instance trying to update the cache, set 1 second at least
 	leaseDuration := bouncer.updateInterval - 1
 	if leaseDuration < 1 {
 		leaseDuration = 1
 	}
-	// Atomic, so two instances cannot both pull, and with ranges overwrite each other's snapshot.
+	// Atomic, so two instances cannot take the lease at once.
 	won, err := bouncer.cacheClient.SetNX(cacheTimeoutKey, cache.NoBannedValue, leaseDuration)
 	if err != nil {
 		return err
+	}
+	// After the lease, so a new lease holder starts from what the previous one published.
+	sharedVersion, sharedRangesOK := "", true
+	if bouncer.redisRanges {
+		if sharedVersion, sharedRangesOK, err = loadSharedRanges(bouncer); err != nil {
+			return err
+		}
 	}
 	if !won {
 		bouncer.log.Debug("handleStreamCache:alreadyUpdated")
@@ -835,7 +843,7 @@ func handleStreamCache(bouncer *Bouncer) error {
 		return fmt.Errorf("handleStreamCache:parseBody %w", err)
 	}
 	if applyStreamDecisions(bouncer, stream, startup) && bouncer.redisRanges {
-		publishRanges(bouncer)
+		publishRanges(bouncer, sharedVersion)
 	}
 	bouncer.log.Debug("handleStreamCache:updated")
 	isCrowdsecStreamStartup = false
@@ -848,8 +856,18 @@ const (
 	rangesTTL        = 10 * 365 * 24 * 3600
 )
 
-// publishRanges shares this instance's range decisions with the others through Redis.
-func publishRanges(bouncer *Bouncer) {
+// publishRanges shares this instance's range decisions with the others through Redis, unless the shared
+// version moved on since this pull started (sharedVersion). Whenever it cannot, it leaves no version,
+// and the next lease holder pulls everything again.
+func publishRanges(bouncer *Bouncer, sharedVersion string) {
+	// The version is removed first, so a failed write below cannot leave older data looking current.
+	current, _ := bouncer.cacheClient.Get(rangesVersionKey)
+	bouncer.cacheClient.Delete(rangesVersionKey)
+	if current != sharedVersion {
+		// Another instance published during this pull: each holds changes the other lacks.
+		bouncer.log.Info("handleStreamCache:publishRanges the shared version changed during this pull, the next pull is a full one")
+		return
+	}
 	version := strconv.FormatInt(time.Now().UnixNano(), 10)
 	bouncer.cacheClient.Set(rangesDataKey, rangeDecisions.Encode(version), rangesTTL)
 	bouncer.cacheClient.Set(rangesVersionKey, version, rangesTTL)
@@ -857,31 +875,31 @@ func publishRanges(bouncer *Bouncer) {
 	bouncer.log.Debug(fmt.Sprintf("handleStreamCache:publishRanges version:%s ranges:%d", version, rangeDecisions.Len()))
 }
 
-// loadSharedRanges loads the ranges another instance published, when their version changed.
-// It reports false when they are missing or unreadable, so the lease holder pulls everything again.
-func loadSharedRanges(bouncer *Bouncer) (bool, error) {
+// loadSharedRanges loads the ranges another instance published, when their version changed, and
+// returns the shared version. It reports false when they are missing or unreadable, so the lease
+// holder pulls everything again.
+func loadSharedRanges(bouncer *Bouncer) (string, bool, error) {
 	version, err := bouncer.cacheClient.Get(rangesVersionKey)
 	if err != nil {
 		if err.Error() == cache.CacheMiss {
-			return false, nil
+			return "", false, nil
 		}
-		return false, fmt.Errorf("handleStreamCache:loadSharedRanges %w", err)
+		return "", false, fmt.Errorf("handleStreamCache:loadSharedRanges %w", err)
 	}
 	if version == rangesVersion {
-		return true, nil
+		return version, true, nil
 	}
 	data, err := bouncer.cacheClient.Get(rangesDataKey)
 	if err == nil {
-		// The version inside the data, not the key: a lagging replica may serve older data.
-		version, err = rangeDecisions.Decode(data, time.Now())
+		err = rangeDecisions.Decode(data, version, time.Now())
 	}
 	if err != nil {
 		bouncer.log.Error("handleStreamCache:loadSharedRanges " + err.Error())
-		return false, nil //nolint:nilerr // unreadable shared ranges trigger a full pull, not a failure
+		return version, false, nil //nolint:nilerr // unreadable shared ranges trigger a full pull, not a failure
 	}
 	rangesVersion = version
 	bouncer.log.Debug(fmt.Sprintf("handleStreamCache:loadSharedRanges version:%s ranges:%d", version, rangeDecisions.Len()))
-	return true, nil
+	return version, true, nil
 }
 
 // applyStreamDecisions writes a stream pull into the IP cache and the range decisions, and reports

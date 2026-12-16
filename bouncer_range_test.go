@@ -198,7 +198,7 @@ func TestHandleStreamCacheKeepsSharedRangesWithoutRangeChanges(t *testing.T) {
 	bouncer := newRangeStreamBouncer(t, true, `{"new":[{"value":"192.0.2.10","type":"ban","scope":"Ip","duration":"1h"}],"deleted":[]}`, &q)
 	bouncer.redisRanges = true
 	setStartup(t, false)
-	publishRanges(bouncer)
+	publishRanges(bouncer, "")
 	published := rangesVersion
 	if err := handleStreamCache(bouncer); err != nil {
 		t.Fatalf("pull: %v", err)
@@ -215,6 +215,7 @@ func TestHandleStreamCacheRepublishesUnreadableRanges(t *testing.T) {
 		name, version, data string
 	}{
 		{"corrupt", "5", "garbage"},
+		{"older data", "5", ip.NewRanges().Encode("4")},
 		{"evicted", "", ""},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -243,14 +244,44 @@ func TestHandleStreamCacheRepublishesUnreadableRanges(t *testing.T) {
 				t.Fatalf("query = %q, want a full pull", got)
 			}
 			data, _ := bouncer.cacheClient.Get(rangesDataKey)
+			version, _ := bouncer.cacheClient.Get(rangesVersionKey)
 			shared := ip.NewRanges()
-			if _, err := shared.Decode(data, time.Now()); err != nil {
+			if err := shared.Decode(data, version, time.Now()); err != nil {
 				t.Fatalf("republished ranges: %v", err)
 			}
 			if _, ok := shared.Get("203.0.113.9", time.Now()); !ok {
 				t.Fatal("republished ranges lack the pulled range")
 			}
 		})
+	}
+}
+
+// TestPublishRangesLeavesNoVersionAfterAConcurrentPublish: when another instance published during
+// this pull, neither copy has every change, so the next lease holder must pull everything.
+func TestPublishRangesLeavesNoVersionAfterAConcurrentPublish(t *testing.T) {
+	var q atomic.Value
+	bouncer := newRangeStreamBouncer(t, true, oneRangeBody, &q)
+	bouncer.redisRanges = true
+	publishRanges(bouncer, "")
+	started := rangesVersion
+	bouncer.cacheClient.Set(rangesVersionKey, "published-by-another", 60)
+	publishRanges(bouncer, started)
+	if v, err := bouncer.cacheClient.Get(rangesVersionKey); err == nil {
+		t.Fatalf("version = %q, want none", v)
+	}
+	if _, ok, err := loadSharedRanges(bouncer); ok || err != nil {
+		t.Fatalf("loadSharedRanges = %v %v, want false: a full pull", ok, err)
+	}
+}
+
+func TestHandleStreamTickerSkipsOverlappingUpdates(t *testing.T) {
+	var q atomic.Value
+	bouncer := newRangeStreamBouncer(t, true, oneRangeBody, &q)
+	streamUpdate.Lock()
+	handleStreamTicker(bouncer)
+	streamUpdate.Unlock()
+	if got, _ := q.Load().(string); got != "" {
+		t.Fatalf("an overlapping tick pulled the stream: %q", got)
 	}
 }
 
