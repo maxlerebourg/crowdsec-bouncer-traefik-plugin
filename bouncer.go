@@ -817,7 +817,7 @@ func handleStreamCache(bouncer *Bouncer) error {
 		}
 	}
 	if skipped > 0 {
-		bouncer.log.Info(fmt.Sprintf("handleStreamCache:skipped %d decisions whose value is not an IP, Range decisions are not enforced in stream and alone mode", skipped))
+		bouncer.log.Info(fmt.Sprintf("handleStreamCache:skipped %d decisions whose value is not an IP", skipped))
 	}
 	bouncer.log.Debug("handleStreamCache:updated")
 	isCrowdsecStreamStartup = false
