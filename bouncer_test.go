@@ -1,11 +1,13 @@
 package crowdsec_bouncer_traefik_plugin //nolint:revive,stylecheck
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httputil"
 	"net/url"
 	"reflect"
 	"strings"
@@ -853,6 +855,46 @@ func Test_appsecQuery_failureStatuses(t *testing.T) {
 	}
 }
 
+func Test_appsecQuery_uriHeader(t *testing.T) {
+	testCases := []struct {
+		target string
+		want   string
+	}{
+		{target: "/path?a=1", want: "/path?a=1"},
+		{target: "https://example.com/path?a=1", want: "/path?a=1"},
+		{target: "https://example.com", want: "/"},
+		{target: "https://example.com/a%2Fb?q=%20", want: "/a%2Fb?q=%20"},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.target, func(t *testing.T) {
+			var got string
+			appsecServer := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+				got = r.Header.Get(crowdsecAppsecURIHeader)
+				rw.WriteHeader(http.StatusOK)
+			}))
+
+			appsecURL, _ := url.Parse(appsecServer.URL)
+			bouncer := &Bouncer{
+				appsecScheme:     appsecURL.Scheme,
+				appsecHost:       appsecURL.Host,
+				appsecPath:       "/",
+				httpAppsecClient: appsecServer.Client(),
+				log:              logger.New("ERROR", ""),
+			}
+
+			_, err := appsecQuery(bouncer, "1.2.3.4", httptest.NewRequest(http.MethodGet, tc.target, nil))
+			// Close waits for the handler, so reading got below does not race with it.
+			appsecServer.Close()
+			if err != nil {
+				t.Fatalf("appsecQuery() returned error: %v", err)
+			}
+			if got != tc.want {
+				t.Errorf("X-Crowdsec-Appsec-Uri = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 func Test_appsecQuery_reverseProxyStatuses(t *testing.T) {
 	statuses := []int{http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout}
 	for _, status := range statuses {
@@ -1627,5 +1669,56 @@ func Test_handleStreamCacheKeysByCanonicalIP(t *testing.T) {
 		if cached := err == nil; cached != (i == 0 || i == 2) {
 			t.Errorf("key %q cached = %v", key, cached)
 		}
+	}
+}
+
+// Issue #466: a backend that answers while it reads the body must get all of it, under and just over the limit.
+func TestHandleNextServeHTTPForwardsTheWholeBodyToAnEchoingBackend(t *testing.T) {
+	appsecServer := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
+		_, _ = io.Copy(io.Discard, req.Body)
+		rw.WriteHeader(http.StatusOK)
+	}))
+	defer appsecServer.Close()
+	echoServer := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
+		_, _ = io.Copy(rw, req.Body)
+	}))
+	defer echoServer.Close()
+
+	appsecURL, _ := url.Parse(appsecServer.URL)
+	echoURL, _ := url.Parse(echoServer.URL)
+	const bodyLimit = 1 << 20
+	bouncer := &Bouncer{
+		next:             httputil.NewSingleHostReverseProxy(echoURL),
+		appsecEnabled:    true,
+		appsecScheme:     appsecURL.Scheme,
+		appsecHost:       appsecURL.Host,
+		appsecPath:       "/",
+		appsecBodyLimit:  bodyLimit,
+		httpAppsecClient: appsecServer.Client(),
+		log:              logger.New("INFO", ""),
+	}
+	proxyServer := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
+		bouncer.handleNextServeHTTP(rw, req, "192.0.2.10")
+	}))
+	defer proxyServer.Close()
+
+	for _, size := range []int{bodyLimit / 2, bodyLimit, bodyLimit + 100<<10, 3 * bodyLimit} {
+		t.Run(fmt.Sprintf("%d bytes", size), func(t *testing.T) {
+			body := make([]byte, size)
+			for i := range body {
+				body[i] = byte(i % 251)
+			}
+			for i := 0; i < 5; i++ { //nolint:intrange
+				res, err := proxyServer.Client().Post(proxyServer.URL, "application/octet-stream", bytes.NewReader(body))
+				if err != nil {
+					t.Fatal(err)
+				}
+				echoed, err := io.ReadAll(res.Body)
+				_ = res.Body.Close()
+				if err != nil || !bytes.Equal(echoed, body) {
+					t.Fatalf("backend echoed %d of %d bytes (err: %v)", len(echoed), size, err)
+				}
+			}
+		})
 	}
 }

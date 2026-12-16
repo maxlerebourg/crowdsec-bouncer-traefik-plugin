@@ -275,7 +275,7 @@ func GetTemplate(path string) (*template.Template, string, error) {
 
 // ValidateParams validate all the param gave by user.
 //
-//nolint:gocyclo,gocognit,nestif
+//nolint:gocyclo,gocognit
 func ValidateParams(config *Config, log *slog.Logger) error {
 	if err := validateParamsRequired(config); err != nil {
 		return err
@@ -293,6 +293,24 @@ func ValidateParams(config *Config, log *slog.Logger) error {
 		return err
 	}
 
+	// The captcha and ban pages are served in every mode, alone included.
+	if config.CaptchaProvider != "" {
+		if _, err := GetVariable(config, "CaptchaSiteKey"); err != nil {
+			return err
+		}
+		if _, err := GetVariable(config, "CaptchaSecretKey"); err != nil {
+			return err
+		}
+		if _, _, err := GetTemplate(config.CaptchaFilePath); err != nil {
+			return fmt.Errorf("CaptchaFilePath: %w", err)
+		}
+	}
+	if config.BanFilePath != "" {
+		if _, _, err := GetTemplate(config.BanFilePath); err != nil {
+			return fmt.Errorf("BanFilePath: %w", err)
+		}
+	}
+
 	if config.CrowdsecMode == AloneMode {
 		if _, err := GetVariable(config, "CrowdsecCapiMachineID"); err != nil {
 			return err
@@ -301,25 +319,6 @@ func ValidateParams(config *Config, log *slog.Logger) error {
 			return err
 		}
 		return nil
-	}
-
-	if config.CaptchaProvider != "" {
-		if _, err := GetVariable(config, "CaptchaSiteKey"); err != nil {
-			return err
-		}
-		if _, err := GetVariable(config, "CaptchaSecretKey"); err != nil {
-			return err
-		}
-		if config.CaptchaFilePath != "" {
-			if _, _, err := GetTemplate(config.CaptchaFilePath); err != nil {
-				return err
-			}
-		}
-	}
-	if config.BanFilePath != "" {
-		if _, _, err := GetTemplate(config.BanFilePath); err != nil {
-			return err
-		}
 	}
 
 	if err := validateURL("CrowdsecLapi", config.CrowdsecLapiScheme, config.CrowdsecLapiHost, config.CrowdsecLapiPath); err != nil {

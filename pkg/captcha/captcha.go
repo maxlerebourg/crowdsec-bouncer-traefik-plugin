@@ -79,7 +79,11 @@ func (c *Client) New(log *slog.Logger, cacheClient *cache.Client, httpClient *ht
 	c.siteKey = siteKey
 	c.secretKey = secretKey
 	c.remediationCustomHeader = remediationCustomHeader
-	template, contentType, _ := configuration.GetTemplate(captchaTemplatePath)
+	template, contentType, err := configuration.GetTemplate(captchaTemplatePath)
+	if err != nil {
+		c.Valid = false
+		return fmt.Errorf("captcha template: %w", err)
+	}
 	c.template = template
 	c.templateContentType = contentType
 	c.gracePeriodSeconds = gracePeriodSeconds

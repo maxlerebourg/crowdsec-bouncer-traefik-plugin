@@ -539,8 +539,19 @@ func (bouncer *Bouncer) handleNextServeHTTP(rw http.ResponseWriter, req *http.Re
 			http.NotFound(rw, req)
 			return
 		}
+		bouncer.enableFullDuplex(rw)
 	}
 	bouncer.next.ServeHTTP(rw, req)
+}
+
+// enableFullDuplex stops net/http from draining the HTTP/1 body appsecQuery started reading once the response starts (#466).
+func (bouncer *Bouncer) enableFullDuplex(rw http.ResponseWriter) {
+	if bouncer.appsecBodyLimit <= 0 {
+		return
+	}
+	if err := http.NewResponseController(rw).EnableFullDuplex(); err != nil {
+		bouncer.log.Debug("handleNextServeHTTP:enableFullDuplex " + err.Error())
+	}
 }
 
 func (bouncer *Bouncer) isAppsecExcluded(req *http.Request, remoteIP string) bool {
@@ -929,9 +940,14 @@ func appsecQuery(bouncer *Bouncer, ip string, httpReq *http.Request) (*AppSecRes
 		if err != nil {
 			return nil, fmt.Errorf("%w %w", errAppsecGetBody, err)
 		}
-		// Conserve body intact after reading it for other middlewares and service.
-		// Both readers share the one buffer: neither writes to it.
-		httpReq.Body = io.NopCloser(io.MultiReader(bytes.NewReader(bodyBytes), httpReq.Body))
+		// Restore the body; both readers only read bodyBytes. Below the limit LimitReader
+		// hit EOF, so bodyBytes replaces the original Body, which net/http may close once
+		// the response starts (#466); at the limit, the tail is still in the original Body.
+		if int64(len(bodyBytes)) < bouncer.appsecBodyLimit {
+			httpReq.Body = io.NopCloser(bytes.NewReader(bodyBytes))
+		} else {
+			httpReq.Body = io.NopCloser(io.MultiReader(bytes.NewReader(bodyBytes), httpReq.Body))
+		}
 		req, _ = http.NewRequest(http.MethodPost, routeURL.String(), bytes.NewReader(bodyBytes))
 	default:
 		req, _ = http.NewRequest(http.MethodGet, routeURL.String(), nil)
@@ -951,7 +967,8 @@ func appsecQuery(bouncer *Bouncer, ip string, httpReq *http.Request) (*AppSecRes
 	req.Header.Set(crowdsecAppsecIPHeader, ip)
 	req.Header.Set(crowdsecAppsecVerbHeader, httpReq.Method)
 	req.Header.Set(crowdsecAppsecHostHeader, httpReq.Host)
-	req.Header.Set(crowdsecAppsecURIHeader, httpReq.URL.String())
+	// AppSec expects the request target in origin-form: CrowdSec >= 1.8.3 drops an absolute URI as malformed_uri.
+	req.Header.Set(crowdsecAppsecURIHeader, httpReq.URL.RequestURI())
 	req.Header.Set(crowdsecAppsecUserAgent, httpReq.Header.Get("User-Agent"))
 	if httpReq.ProtoMajor > 0 {
 		req.Header.Set(crowdsecAppsecHTTPVersionHeader, fmt.Sprintf("%d%d", httpReq.ProtoMajor, httpReq.ProtoMinor))
