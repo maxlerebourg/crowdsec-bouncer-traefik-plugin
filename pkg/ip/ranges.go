@@ -44,6 +44,10 @@ func (r *Ranges) Set(d Range) error {
 	if _, _, err := net.ParseCIDR(d.CIDR); err != nil {
 		return fmt.Errorf("invalid range %q: %w", d.CIDR, err)
 	}
+	// The shared text has one "cidr type value expires" line per decision.
+	if len(strings.Fields(d.Type)) != 1 || len(strings.Fields(d.Value)) != 1 {
+		return fmt.Errorf("invalid range %q: type %q", d.CIDR, d.Type)
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.decisions[d.CIDR+" "+d.Type] = d

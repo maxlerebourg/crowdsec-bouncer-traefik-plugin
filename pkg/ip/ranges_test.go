@@ -91,9 +91,15 @@ func TestRangesChangesShowAfterRebuild(t *testing.T) {
 	wantGet(t, r, "198.51.100.1", testNow(), "t")
 }
 
-func TestRangesRejectsABareIP(t *testing.T) {
-	if err := NewRanges().Set(ban("1.2.3.4", time.Hour)); err == nil {
+func TestRangesRejectsBadDecisions(t *testing.T) {
+	r := NewRanges()
+	if err := r.Set(ban("1.2.3.4", time.Hour)); err == nil {
 		t.Fatal("want an error for a bare IP")
+	}
+	for _, typ := range []string{"", "a b", "ban\nx"} {
+		if err := r.Set(Range{CIDR: "192.0.2.0/24", Type: typ, Value: "t", Expires: testNow().Add(time.Hour)}); err == nil {
+			t.Fatalf("type %q: want an error", typ)
+		}
 	}
 }
 
