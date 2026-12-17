@@ -1,5 +1,5 @@
 # simpleredis
-Minimal go redis with only `get`, `mget`, `set`, `setnx`, `incr` and `delete` operation.  
+Minimal go redis with only `get`, `set`, `setnx` and `delete` operation.  
 It supports password authentication with redis.
 With **NO** external dependencies.
 
@@ -26,10 +26,6 @@ if err != nil {
   ...
 }
 won, err := redis.SetNX("lease", []byte("node-1"), 10) // set "lease" for 10 seconds only if it does not exist
-if err != nil {
-  ...
-}
-version, err := redis.Incr("version") // increment "version", from 0 when missing, and return the new value
 if err != nil {
   ...
 }

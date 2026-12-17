@@ -1,5 +1,5 @@
 // Package simpleredis implements utility routines for interacting.
-// It supports currently the following operations: GET, MGET, SET, SET NX, INCR, DELETE,
+// It supports currently the following operations: GET, SET, SET NX, DELETE,
 // and support timetoleave for keys.
 package simpleredis
 
@@ -38,15 +38,12 @@ var (
 	errIssue       = errors.New(RedisIssue)
 )
 
-type pooledConn struct {
-	netConn  net.Conn
-	reader   *bufio.Reader
-	writer   *bufio.Writer
-	lastUsed time.Time
-}
-
-func (c *pooledConn) close() {
-	_ = c.netConn.Close()
+// A SimpleRedis is used to communicate with redis.
+type SimpleRedis struct {
+	host     string
+	pass     string
+	database string
+	pool     *pool
 }
 
 type pool struct {
@@ -54,12 +51,10 @@ type pool struct {
 	idle []*pooledConn
 }
 
-// A SimpleRedis is used to communicate with redis.
-type SimpleRedis struct {
-	host     string
-	pass     string
-	database string
-	pool     *pool
+type pooledConn struct {
+	netConn  net.Conn
+	reader   *bufio.Reader
+	lastUsed time.Time
 }
 
 // Init sets the redisHost used to connect to redis.
@@ -72,282 +67,165 @@ func (sr *SimpleRedis) Init(host, pass, database string) {
 
 // Get fetches the value for key name in redis.
 func (sr *SimpleRedis) Get(name string) ([]byte, error) {
-	values, err := sr.exec([]byte("GET"), []byte(name))
-	if err != nil {
-		return nil, err
-	}
-	if len(values) != 1 {
-		return nil, errIssue
-	}
-	return values[0], nil
-}
-
-// MGet fetches the values for keys names in redis, nil where a key is missing.
-func (sr *SimpleRedis) MGet(names []string) ([][]byte, error) {
-	if len(names) == 0 {
-		return nil, nil
-	}
-	args := make([][]byte, 0, len(names)+1)
-	args = append(args, []byte("MGET"))
-	for _, name := range names {
-		args = append(args, []byte(name))
-	}
-	values, err := sr.exec(args...)
-	if err != nil {
-		return nil, err
-	}
-	if len(values) != len(names) {
-		return nil, errIssue
-	}
-	return values, nil
+	return sr.exec("GET", name)
 }
 
 // Set updates the value for key name in redis with value data for duration.
 func (sr *SimpleRedis) Set(name string, data []byte, duration int64) error {
-	_, err := sr.exec([]byte("SET"), []byte(name), data, []byte("EX"), []byte(strconv.FormatInt(duration, 10)))
+	_, err := sr.exec("SET", name, string(data), "EX", strconv.FormatInt(duration, 10))
 	return err
 }
 
 // SetNX sets key name to data for duration only when the key does not exist yet,
 // and reports whether it did. It is atomic, so callers can use it as a lease.
 func (sr *SimpleRedis) SetNX(name string, data []byte, duration int64) (bool, error) {
-	_, err := sr.exec([]byte("SET"), []byte(name), data, []byte("NX"), []byte("EX"), []byte(strconv.FormatInt(duration, 10)))
-	if errors.Is(err, errMiss) {
+	_, err := sr.exec("SET", name, string(data), "NX", "EX", strconv.FormatInt(duration, 10))
+	if err == errMiss {
 		return false, nil
 	}
-	if err != nil {
-		return false, err
-	}
-	return true, nil
-}
-
-// Incr increments the integer stored at key name, starting from 0 when it does not exist, and returns the new value.
-func (sr *SimpleRedis) Incr(name string) (int64, error) {
-	values, err := sr.exec([]byte("INCR"), []byte(name))
-	if err != nil {
-		return 0, err
-	}
-	if len(values) != 1 {
-		return 0, errIssue
-	}
-	value, err := strconv.ParseInt(string(values[0]), 10, 64)
-	if err != nil {
-		return 0, errIssue
-	}
-	return value, nil
+	return err == nil, err
 }
 
 // Del removes the key name in redis.
 func (sr *SimpleRedis) Del(name string) error {
-	_, err := sr.exec([]byte("DEL"), []byte(name))
+	_, err := sr.exec("DEL", name)
 	return err
 }
 
-func (sr *SimpleRedis) exec(args ...[]byte) ([][]byte, error) {
+func (sr *SimpleRedis) exec(args ...string) ([]byte, error) {
 	conn, reused, err := sr.borrow()
 	if err != nil {
 		return nil, err
 	}
-	values, reusable, err := sr.do(conn, args)
-	sr.release(conn, reusable)
-	if err == nil || reusable || !reused || err == errTimeout {
-		return values, err
+	value, err := conn.do(args...)
+	sr.release(conn, err)
+	if reused && err == errUnreachable { // redis closed this idle connection: retry once on a new one
+		if conn, err = sr.dial(); err != nil {
+			return nil, err
+		}
+		value, err = conn.do(args...)
+		sr.release(conn, err)
 	}
-	conn, err = sr.dial()
-	if err != nil {
-		return nil, err
-	}
-	values, reusable, err = sr.do(conn, args)
-	sr.release(conn, reusable)
-	return values, err
+	return value, err
 }
 
 func (sr *SimpleRedis) borrow() (*pooledConn, bool, error) {
 	if sr.pool == nil {
 		return nil, false, errUnreachable
 	}
-	var reused *pooledConn
-	var stale []*pooledConn
-	now := time.Now()
-
-	sr.pool.mu.Lock()
-	for len(sr.pool.idle) > 0 {
-		conn := sr.pool.idle[len(sr.pool.idle)-1]
-		sr.pool.idle = sr.pool.idle[:len(sr.pool.idle)-1]
-		if now.Sub(conn.lastUsed) < idleTimeout {
-			reused = conn
-			break
+	for {
+		conn := sr.pool.take()
+		if conn == nil {
+			conn, err := sr.dial()
+			return conn, false, err
 		}
-		stale = append(stale, conn)
-	}
-	sr.pool.mu.Unlock()
-
-	for _, conn := range stale {
+		if time.Since(conn.lastUsed) < idleTimeout {
+			return conn, true, nil
+		}
 		conn.close()
 	}
-	if reused != nil {
-		return reused, true, nil
-	}
-	conn, err := sr.dial()
-	return conn, false, err
 }
 
-func (sr *SimpleRedis) release(conn *pooledConn, reusable bool) {
-	if !reusable {
-		conn.close()
-		return
-	}
+func (sr *SimpleRedis) release(conn *pooledConn, err error) {
 	conn.lastUsed = time.Now()
-
-	sr.pool.mu.Lock()
-	if len(sr.pool.idle) >= maxIdleConns {
-		sr.pool.mu.Unlock()
+	if err == errUnreachable || err == errTimeout || err == errIssue || !sr.pool.put(conn) { // a broken stream or a full pool
 		conn.close()
-		return
 	}
-	sr.pool.idle = append(sr.pool.idle, conn)
-	sr.pool.mu.Unlock()
+}
+
+// take pops the most recently used idle connection, nil when there is none.
+func (p *pool) take() *pooledConn {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	n := len(p.idle)
+	if n == 0 {
+		return nil
+	}
+	conn := p.idle[n-1]
+	p.idle = p.idle[:n-1]
+	return conn
+}
+
+// put keeps conn for reuse, and reports false when the pool is full.
+func (p *pool) put(conn *pooledConn) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if len(p.idle) >= maxIdleConns {
+		return false
+	}
+	p.idle = append(p.idle, conn)
+	return true
 }
 
 func (sr *SimpleRedis) dial() (*pooledConn, error) {
-	dialer := net.Dialer{Timeout: dialTimeout}
-	netConn, err := dialer.Dial("tcp", sr.host)
+	netConn, err := net.DialTimeout("tcp", sr.host, dialTimeout)
 	if err != nil {
 		return nil, errUnreachable
 	}
-	conn := &pooledConn{
-		netConn: netConn,
-		reader:  bufio.NewReader(netConn),
-		writer:  bufio.NewWriter(netConn),
-	}
-
+	conn := &pooledConn{netConn: netConn, reader: bufio.NewReader(netConn)}
 	if sr.pass != "" {
-		if _, _, err = sr.do(conn, [][]byte{[]byte("AUTH"), []byte(sr.pass)}); err != nil {
-			conn.close()
-			return nil, err
-		}
+		_, err = conn.do("AUTH", sr.pass)
 	}
-	if sr.database != "" {
-		if _, _, err = sr.do(conn, [][]byte{[]byte("SELECT"), []byte(sr.database)}); err != nil {
-			conn.close()
-			return nil, err
-		}
+	if err == nil && sr.database != "" {
+		_, err = conn.do("SELECT", sr.database)
+	}
+	if err != nil {
+		conn.close()
+		return nil, err
 	}
 	return conn, nil
 }
 
-func (sr *SimpleRedis) do(conn *pooledConn, args [][]byte) ([][]byte, bool, error) {
-	if err := conn.netConn.SetDeadline(time.Now().Add(ioTimeout)); err != nil {
-		return nil, false, errUnreachable
-	}
-	if err := writeCommand(conn.writer, args); err != nil {
-		return nil, false, ioError(err)
-	}
-	values, clean, err := readReply(conn.reader)
-	if err != nil && !clean {
-		return nil, false, ioError(err)
-	}
-	return values, true, err
+func (c *pooledConn) close() {
+	_ = c.netConn.Close()
 }
 
-func writeCommand(writer *bufio.Writer, args [][]byte) error {
-	if _, err := writer.WriteString("*" + strconv.Itoa(len(args)) + "\r\n"); err != nil {
-		return err
+func (c *pooledConn) do(args ...string) ([]byte, error) {
+	if err := c.netConn.SetDeadline(time.Now().Add(ioTimeout)); err != nil {
+		return nil, errUnreachable
 	}
+	command := []byte("*" + strconv.Itoa(len(args)) + "\r\n")
 	for _, arg := range args {
-		if _, err := writer.WriteString("$" + strconv.Itoa(len(arg)) + "\r\n"); err != nil {
-			return err
-		}
-		if _, err := writer.Write(arg); err != nil {
-			return err
-		}
-		if _, err := writer.WriteString("\r\n"); err != nil {
-			return err
-		}
+		command = append(command, "$"+strconv.Itoa(len(arg))+"\r\n"+arg+"\r\n"...)
 	}
-	return writer.Flush()
+	if _, err := c.netConn.Write(command); err != nil {
+		return nil, ioError(err)
+	}
+	return readReply(c.reader)
 }
 
-func readReply(reader *bufio.Reader) ([][]byte, bool, error) {
-	line, err := readLine(reader)
-	if err != nil {
-		return nil, false, err
-	}
-	if len(line) == 0 {
-		return nil, false, errIssue
-	}
-
-	switch line[0] {
-	case '+', ':':
-		return [][]byte{line[1:]}, true, nil
-	case '-':
-		return nil, true, replyError(line[1:])
-	case '$':
-		data, bulkErr := readBulk(reader, line)
-		if bulkErr == errMiss {
-			return nil, true, errMiss
-		}
-		if bulkErr != nil {
-			return nil, false, bulkErr
-		}
-		return [][]byte{data}, true, nil
-	case '*':
-		count, convErr := strconv.Atoi(string(line[1:]))
-		if convErr != nil || count < 0 {
-			return nil, false, errIssue
-		}
-		values := make([][]byte, count)
-		for i := 0; i < count; i++ {
-			head, headErr := readLine(reader)
-			if headErr != nil {
-				return nil, false, headErr
-			}
-			data, bulkErr := readBulk(reader, head)
-			if bulkErr == errMiss {
-				continue
-			}
-			if bulkErr != nil {
-				return nil, false, bulkErr
-			}
-			values[i] = data
-		}
-		return values, true, nil
-	default:
-		return nil, false, errIssue
-	}
-}
-
-func readBulk(reader *bufio.Reader, head []byte) ([]byte, error) {
-	if len(head) == 0 || head[0] != '$' {
-		return nil, errIssue
-	}
-	length, err := strconv.Atoi(string(head[1:]))
-	if err != nil {
-		return nil, errIssue
-	}
-	if length < 0 {
-		return nil, errMiss
-	}
-	data := make([]byte, length+2)
-	if _, err = io.ReadFull(reader, data); err != nil {
-		return nil, err
-	}
-	return data[:length], nil
-}
-
-func readLine(reader *bufio.Reader) ([]byte, error) {
+func readReply(reader *bufio.Reader) ([]byte, error) {
 	line, err := reader.ReadBytes('\n')
 	if err != nil {
-		return nil, err
+		return nil, ioError(err)
 	}
-	if len(line) < 2 || line[len(line)-2] != '\r' {
+	if len(line) < 3 || line[len(line)-2] != '\r' {
 		return nil, errIssue
 	}
-	return line[:len(line)-2], nil
+	text := line[1 : len(line)-2]
+	switch line[0] {
+	case '+', ':':
+		return text, nil
+	case '-':
+		return nil, replyError(string(text))
+	case '$':
+		length, err := strconv.Atoi(string(text))
+		if err != nil {
+			return nil, errIssue
+		}
+		if length < 0 {
+			return nil, errMiss
+		}
+		data := make([]byte, length+2)
+		if _, err = io.ReadFull(reader, data); err != nil {
+			return nil, ioError(err)
+		}
+		return data[:length], nil
+	}
+	return nil, errIssue
 }
 
-func replyError(message []byte) error {
-	text := string(message)
+func replyError(text string) error {
 	for _, prefix := range []string{"NOAUTH", "WRONGPASS", "NOPERM", "ERR AUTH", "ERR Client sent AUTH"} {
 		if strings.HasPrefix(text, prefix) {
 			return errNoAuth
@@ -357,9 +235,6 @@ func replyError(message []byte) error {
 }
 
 func ioError(err error) error {
-	if err == errIssue {
-		return errIssue
-	}
 	if netErr, ok := err.(net.Error); ok && netErr.Timeout() {
 		return errTimeout
 	}
