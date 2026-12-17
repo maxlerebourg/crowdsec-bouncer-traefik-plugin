@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sync"
 	"sync/atomic"
 
 	ttl_map "github.com/leprosus/golang-ttl-map"
@@ -49,20 +50,36 @@ func (localCache) delete(key string) {
 	cache.Del(key)
 }
 
+// maxLoggedValue keeps large values, such as the range snapshot, out of debug logs.
+const maxLoggedValue = 64
+
+//nolint:gochecknoglobals
+var localSetNX sync.Mutex
+
+func (lc localCache) setNX(key, value string, duration int64) (bool, error) {
+	localSetNX.Lock()
+	defer localSetNX.Unlock()
+	if _, err := lc.get(key); err == nil {
+		return false, nil
+	}
+	cache.Set(key, value, duration)
+	return true, nil
+}
+
 type redisCache struct {
 	log     *slog.Logger
-	writer  simpleredis.SimpleRedis
-	readers []simpleredis.SimpleRedis
+	writer  *simpleredis.SimpleRedis
+	readers []*simpleredis.SimpleRedis
 	counter atomic.Uint64
 }
 
 func (rc *redisCache) nextReader() *simpleredis.SimpleRedis {
 	n := len(rc.readers)
 	if n == 0 {
-		return &rc.writer
+		return rc.writer
 	}
 	idx := rc.counter.Add(1) % uint64(n)
-	return &rc.readers[idx]
+	return rc.readers[idx]
 }
 
 func (rc *redisCache) get(key string) (string, error) {
@@ -90,6 +107,10 @@ func (rc *redisCache) set(key, value string, duration int64) {
 	}
 }
 
+func (rc *redisCache) setNX(key, value string, duration int64) (bool, error) {
+	return rc.writer.SetNX(key, []byte(value), duration)
+}
+
 func (rc *redisCache) delete(key string) {
 	if err := rc.writer.Del(key); err != nil {
 		rc.log.Error("cache:deleteDecisionRedisCache " + err.Error())
@@ -100,6 +121,7 @@ type cacheInterface interface {
 	set(key, value string, duration int64)
 	get(key string) (string, error)
 	delete(key string)
+	setNX(key, value string, duration int64) (bool, error)
 }
 
 // Client Cache client.
@@ -112,10 +134,10 @@ type Client struct {
 func (c *Client) New(log *slog.Logger, isRedis bool, writeHost string, readHosts []string, pass, database string) {
 	c.log = log
 	if isRedis {
-		rc := &redisCache{log: log}
+		rc := &redisCache{log: log, writer: &simpleredis.SimpleRedis{}}
 		rc.writer.Init(writeHost, pass, database)
 		for _, h := range readHosts {
-			var r simpleredis.SimpleRedis
+			r := &simpleredis.SimpleRedis{}
 			r.Init(h, pass, database)
 			rc.readers = append(rc.readers, r)
 		}
@@ -141,6 +163,15 @@ func (c *Client) Get(key string) (string, error) {
 
 // Set update the cache with the IP as key and the value banned / not banned.
 func (c *Client) Set(key string, value string, duration int64) {
-	c.log.Debug(fmt.Sprintf("cache:Set key:%v value:%v duration:%vs", key, value, duration))
+	logged := value
+	if len(logged) > maxLoggedValue {
+		logged = fmt.Sprintf("<%d bytes>", len(value))
+	}
+	c.log.Debug(fmt.Sprintf("cache:Set key:%v value:%v duration:%vs", key, logged, duration))
 	c.cache.set(key, value, duration)
+}
+
+// SetNX sets key only when it does not exist yet, and reports whether it did.
+func (c *Client) SetNX(key, value string, duration int64) (bool, error) {
+	return c.cache.setNX(key, value, duration)
 }
