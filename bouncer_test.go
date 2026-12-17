@@ -1521,7 +1521,8 @@ func TestAppsecTimeoutMillisecondsSkipsSlowAppsec(t *testing.T) {
 		}
 		rw.WriteHeader(http.StatusOK)
 	}))
-	defer appsecServer.Close()
+	// Not a defer: Yaegi v0.16.3 deadlocks when a deferred call waits for a closure of the same function.
+	t.Cleanup(appsecServer.Close)
 	defer close(release)
 
 	cfg := CreateConfig()
