@@ -82,6 +82,8 @@ type Config struct {
 	CrowdsecLapiPath                           string   `json:"crowdsecLapiPath,omitempty"`
 	CrowdsecLapiKey                            string   `json:"crowdsecLapiKey,omitempty"`
 	CrowdsecLapiKeyFile                        string   `json:"crowdsecLapiKeyFile,omitempty"`
+	CrowdsecLapiScenariosContaining            []string `json:"crowdsecLapiScenariosContaining,omitempty"`
+	CrowdsecLapiScenariosNotContaining         []string `json:"crowdsecLapiScenariosNotContaining,omitempty"`
 	CrowdsecLapiTLSInsecureVerify              bool     `json:"crowdsecLapiTlsInsecureVerify,omitempty"`
 	CrowdsecLapiTLSCertificateAuthority        string   `json:"crowdsecLapiTlsCertificateAuthority,omitempty"`
 	CrowdsecLapiTLSCertificateAuthorityFile    string   `json:"crowdsecLapiTlsCertificateAuthorityFile,omitempty"`

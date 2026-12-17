@@ -423,6 +423,18 @@ make run
   - string
   - default: ""
   - Crowdsec LAPI key for the bouncer.
+- CrowdsecLapiScenariosContaining
+  - []string
+  - default: []
+  - Used in `live`, `none` and `stream` mode. Only decisions whose scenario contains one of these words are applied. For example `crowdsecurity/http` applies only the hub scenarios named `crowdsecurity/http-*`. A decision added with `cscli decisions add` takes its `--reason` as scenario, `manual 'ban' from '<machine>'` by default.
+- CrowdsecLapiScenariosNotContaining
+  - []string
+  - default: []
+  - Used in `live`, `none` and `stream` mode. Decisions whose scenario contains one of these words are not applied, for example `ssh` for SSH brute-force bans. With both options set, a decision must match both.
+  - Words are matched case-insensitively; blank words are ignored.
+  - Both options apply to the whole Traefik instance, not to one middleware: set the same values in every middleware using the plugin. In `stream` mode, the values of the first middleware are used. In `live` and `none` mode, the middlewares share the decision cache, so the result of one is reused by the others.
+  - In `stream` mode, a change to either option takes effect when Traefik restarts.
+  - With Redis, decisions cached before a change are applied until they expire. Flush the Redis database to apply the change at once.
 - CrowdsecLapiTlsInsecureVerify
   - bool
   - default: false
@@ -665,6 +677,8 @@ http:
           crowdsecLapiScheme: http
           crowdsecLapiHost: crowdsec:8080
           crowdsecLapiPath: "/"
+          crowdsecLapiScenariosNotContaining:
+            - crowdsecurity/http-crawl-non_statics
           crowdsecLapiTLSInsecureVerify: false
           crowdsecCapiMachineId: login
           crowdsecCapiPassword: password
