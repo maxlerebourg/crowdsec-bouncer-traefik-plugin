@@ -731,9 +731,10 @@ func (bouncer *Bouncer) decisionValue(decisionType string) string {
 		return cache.BannedValue
 	case configuration.ActionCaptcha:
 		return cache.CaptchaValue
+	default:
+		bouncer.log.Info("decisionValue:unknownType type:" + decisionType)
+		return cache.UnknownValue
 	}
-	bouncer.log.Info("decisionValue:unknownType type:" + decisionType)
-	return cache.UnknownValue
 }
 
 // valueRank orders the decisions kept for an IP: ban, then captcha, then other types.
@@ -745,8 +746,9 @@ func valueRank(value string) int {
 		return 2
 	case cache.UnknownValue:
 		return 1
+	default:
+		return 0
 	}
-	return 0
 }
 
 // remediation returns what this middleware does for a cached value: cache.BannedValue, cache.CaptchaValue or cache.NoBannedValue.
@@ -857,14 +859,15 @@ func handleStreamCache(bouncer *Bouncer) error {
 	skipped := 0
 	for _, decision := range stream.New {
 		key := ip.Canonical(decision.Value)
+		value := bouncer.decisionValue(decision.Type)
 		if key == "" {
 			skipped++
 			continue
 		}
-		value := bouncer.decisionValue(decision.Type)
 		duration, err := time.ParseDuration(decision.Duration)
+		durationSecond := int64(duration.Seconds())
 		// A TTL <= 0 never expires in the local cache.
-		if err != nil || value == "" || int64(duration.Seconds()) <= 0 {
+		if err != nil || value == "" || durationSecond <= 0 {
 			continue
 		}
 		if value != cache.BannedValue {
@@ -872,7 +875,7 @@ func handleStreamCache(bouncer *Bouncer) error {
 				continue
 			}
 		}
-		bouncer.cacheClient.Set(key, value, int64(duration.Seconds()))
+		bouncer.cacheClient.Set(key, value, durationSecond)
 	}
 	if skipped > 0 {
 		bouncer.log.Info(fmt.Sprintf("handleStreamCache:skipped %d decisions whose value is not an IP", skipped))
