@@ -501,6 +501,11 @@ make run
   - Used only in `stream` and `alone` mode, controls whether the initial stream update runs synchronously or asynchronously during plugin initialization
   - When `true`, plugin initialization waits for Crowdsec to be ready before serving traffic.
   - **Warning**: When `false`, all requests bypass remediation until the first stream sync completes — banned IPs will be allowed through during this window. Only disable when startup availability is more important than blocking at startup.
+- CrowdsecStreamRanges
+  - bool
+  - default: false
+  - Used only in `stream` mode, also enforces `Range` scope decisions (CIDR blocks, e.g. from `cscli decisions add --range` or a list import with `--scope range`). The stream is requested with `scopes=ip,range`, ranges are kept in memory and checked when the client IP itself has no decision. Each decision on a range is kept on its own, so a range stays enforced until its last decision is deleted or expires, and a ban wins over a captcha when both cover an IP.
+  - With `redisCacheEnabled`, the instance holding the stream lease publishes the range set to Redis (`ranges:data`, versioned by `ranges:version`) after a pull that changes it, and the other instances load it on their next update, so ranges are still checked in memory. The whole snapshot is rewritten and reloaded on each change, about 500 KB for 15,000 ranges. Without this option, `Range` decisions are not enforced in `stream` mode; `live` mode enforces them through LAPI.
 - DefaultDecisionSeconds
   - int64
   - default: 60
@@ -644,6 +649,7 @@ http:
           updateIntervalSeconds: 60
           updateMaxFailure: 0
           streamStartupBlock: true
+          crowdsecStreamRanges: false
           defaultDecisionSeconds: 60
           remediationStatusCode: 403
           remediationFallback: ban
