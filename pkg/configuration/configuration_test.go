@@ -387,3 +387,34 @@ func Test_validateParamsRequiredAppsecTimeout(t *testing.T) {
 		t.Errorf("validateParamsRequired() rejected CrowdsecAppsecTimeoutMilliseconds=0: %v", err)
 	}
 }
+
+func Test_GetLapiDecisionQuery(t *testing.T) {
+	tests := []struct {
+		name          string
+		mode          string
+		origins       []string
+		containing    []string
+		notContaining []string
+		want          string
+	}{
+		{"no filter", LiveMode, nil, nil, nil, ""},
+		{"all filters", StreamMode, []string{"CAPI"}, []string{"crowdsecurity/http", "probing"}, []string{"ssh"}, "&origins=CAPI&scenarios_containing=crowdsecurity%2Fhttp%2Cprobing&scenarios_not_containing=ssh"},
+		{"blank words are dropped", LiveMode, []string{"", " "}, []string{""}, []string{"", " ssh ", "bf,", " "}, "&scenarios_not_containing=ssh%2Cbf"},
+		{"only blank words", LiveMode, []string{","}, []string{" "}, []string{","}, ""},
+		{"origins are split and trimmed, case is kept", StreamMode, []string{"CAPI, lists", " cscli "}, nil, nil, "&origins=CAPI%2Clists%2Ccscli"},
+		{"none mode applies the filters", NoneMode, nil, nil, []string{"ssh"}, "&scenarios_not_containing=ssh"},
+		{"alone mode ignores the filters", AloneMode, []string{"cscli"}, []string{"http"}, []string{"ssh"}, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			config := New()
+			config.CrowdsecMode = tt.mode
+			config.CrowdsecLapiOrigins = tt.origins
+			config.CrowdsecLapiScenariosContaining = tt.containing
+			config.CrowdsecLapiScenariosNotContaining = tt.notContaining
+			if got := GetLapiDecisionQuery(config); got != tt.want {
+				t.Errorf("GetLapiDecisionQuery() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}

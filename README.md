@@ -320,7 +320,7 @@ make run
 >
 > If you define different caches for different middlewares, only the first one to be instantiated will be bound to the crowdsec stream.
 >
-> Overall, this middleware is designed in such a way that **only one instance of the plugin is _possible_.** You can have multiple crowdsec middlewares in the same cluster, the key parameters must be aligned (MetricsUpdateIntervalSeconds, CrowdsecMode, etc.). The `CrowdsecAppsec*` options are the exception: each middleware uses its own, so a router can use a middleware with `crowdsecAppsecEnabled: false` next to routers that use AppSec.
+> Overall, this middleware is designed in such a way that **only one instance of the plugin is _possible_.** You can have multiple crowdsec middlewares in the same cluster, the key parameters must be aligned (MetricsUpdateIntervalSeconds, CrowdsecMode, CrowdsecLapiOrigins, CrowdsecLapiScenariosContaining, CrowdsecLapiScenariosNotContaining, etc.). The `CrowdsecAppsec*` options are the exception: each middleware uses its own, so a router can use a middleware with `crowdsecAppsecEnabled: false` next to routers that use AppSec.
 
 > [!WARNING]  
 > **Appsec maximum body limit is defaulted to 10MB** > _Be careful when you upgrade to >1.4.x_
@@ -419,6 +419,22 @@ make run
   - string
   - default: "/"
   - Crowdsec LAPI Server available on this path. Will be appended to CrowdsecLapiHost. Need to finish with "/".
+- CrowdsecLapiOrigins
+  - []string
+  - default: []
+  - Used in `live`, `none` and `stream` mode. Only the LAPI decisions that come from these origins are applied, for example `CAPI,lists` for the community blocklist and the blocklist subscriptions, or `crowdsec,cscli` for your own scenarios and manual decisions. Empty applies every origin. Not used in `alone` mode.
+  - The values are sent as written and LAPI matches them exactly, case included: `CAPI`, not `capi`. A wrong value matches no decision, so the bouncer blocks nothing. The origins CrowdSec defines are `crowdsec`, `cscli`, `cscli-import`, `console`, `lists`, `CAPI` and `remediation_sync` (`pkg/types/constants.go` in the CrowdSec repository).
+- CrowdsecLapiScenariosContaining
+  - []string
+  - default: []
+  - Used in `live`, `none` and `stream` mode. Only decisions whose scenario contains one of these words are applied. For example `crowdsecurity/http` applies only the hub scenarios named `crowdsecurity/http-*`. A decision added with `cscli decisions add` takes its `--reason` as scenario, `manual 'ban' from '<machine>'` by default. Not used in `alone` mode.
+- CrowdsecLapiScenariosNotContaining
+  - []string
+  - default: []
+  - Used in `live`, `none` and `stream` mode. Decisions whose scenario contains one of these words are not applied, for example `ssh` for SSH brute-force bans. With several filters set, a decision must match all of them. Not used in `alone` mode.
+  - Scenario words are matched case-insensitively by LAPI. Blank words are ignored in the three options, as LAPI matches an empty word against every scenario.
+  - These three options apply to the whole Traefik instance, not to one middleware: set the same values in every middleware using the plugin, and in every instance that shares a Redis cache, because the decisions are cached per IP. In `stream` mode, the values of the first middleware are used.
+  - The query is built once at startup: a change needs a Traefik restart, and with a Redis cache a flush of the cached decisions, as LAPI does not report the decisions of an excluded origin or scenario as deleted.
 - CrowdsecLapiKey
   - string
   - default: ""
@@ -665,6 +681,11 @@ http:
           crowdsecLapiScheme: http
           crowdsecLapiHost: crowdsec:8080
           crowdsecLapiPath: "/"
+          crowdsecLapiOrigins:
+            - crowdsec
+            - cscli
+          crowdsecLapiScenariosNotContaining:
+            - crowdsecurity/http-crawl-non_statics
           crowdsecLapiTLSInsecureVerify: false
           crowdsecCapiMachineId: login
           crowdsecCapiPassword: password
