@@ -996,3 +996,5 @@ It was using traefik and forward auth middleware to verify every request.
 They had to go through a webserver which then contacts another webservice (the crowdsec LAPI) to make a decision based on the source IP.  
 We initially proposed some improvements by implementing a streaming mode and a local cache.  
 With the Traefik hackathon we decided to implement our solution directly as a Traefik plugin which could be found by everyone on [plugins.traefik.io](https://plugins.traefik.io) and be more performant.
+
+The project is maintained by both of us, see [MAINTAINERS.md](MAINTAINERS.md).
