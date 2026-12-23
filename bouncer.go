@@ -859,11 +859,11 @@ func handleStreamCache(bouncer *Bouncer) error {
 	skipped := 0
 	for _, decision := range stream.New {
 		key := ip.Canonical(decision.Value)
-		value := bouncer.decisionValue(decision.Type)
 		if key == "" {
 			skipped++
 			continue
 		}
+		value := bouncer.decisionValue(decision.Type)
 		duration, err := time.ParseDuration(decision.Duration)
 		durationSecond := int64(duration.Seconds())
 		// A TTL <= 0 never expires in the local cache.
