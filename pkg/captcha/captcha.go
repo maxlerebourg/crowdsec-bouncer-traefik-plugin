@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"mime"
 	"net/http"
 	"net/url"
 	"strings"
@@ -129,24 +130,42 @@ func (c *Client) ServeSolved(rw http.ResponseWriter, r *http.Request) {
 		rw.Header().Set(c.remediationCustomHeader, "solved-captcha")
 	}
 	rw.Header().Set("Cache-Control", configuration.NoStore)
-	http.Redirect(rw, r, r.URL.String(), http.StatusFound)
+	http.Redirect(rw, r, localURL(r.URL), http.StatusFound)
 }
 
-// HasResponse reports whether the request is a captcha form submission.
+// localURL returns the path and query of u, with leading slashes collapsed, so the redirect stays on this host.
+func localURL(u *url.URL) string {
+	target := "/" + strings.TrimLeft(u.EscapedPath(), `/\`)
+	if u.RawQuery != "" {
+		target += "?" + u.RawQuery
+	}
+	return target
+}
+
+// HasResponse reports whether the request is a captcha form submission, reading only bodies of known length so uploads are not buffered.
 func (c *Client) HasResponse(r *http.Request) bool {
-	if r.Method != http.MethodPost || r.ContentLength <= 0 || r.ContentLength > responseFormLimit {
-		return false
+	return r.ContentLength > 0 && c.formResponse(r) != ""
+}
+
+// formResponse reads the captcha response from a small urlencoded body only: a multipart form parsed here would leave its temp files behind.
+func (c *Client) formResponse(r *http.Request) string {
+	if r.Method != http.MethodPost || r.Body == nil || r.ContentLength == 0 || r.ContentLength > responseFormLimit {
+		return ""
 	}
-	if !strings.HasPrefix(r.Header.Get("Content-Type"), "application/x-www-form-urlencoded") {
-		return false
+	mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if err != nil || mediaType != "application/x-www-form-urlencoded" {
+		return ""
 	}
-	body, err := io.ReadAll(io.LimitReader(r.Body, r.ContentLength))
+	body, err := io.ReadAll(io.LimitReader(r.Body, responseFormLimit+1))
 	r.Body = io.NopCloser(io.MultiReader(bytes.NewReader(body), r.Body))
-	if err != nil {
-		return false
+	if err != nil || len(body) > responseFormLimit {
+		return ""
 	}
 	values, err := url.ParseQuery(string(body))
-	return err == nil && values.Get(c.infoProvider.response) != ""
+	if err != nil {
+		return ""
+	}
+	return values.Get(c.infoProvider.response)
 }
 
 // Check Verify if the captcha is already done.
@@ -167,7 +186,7 @@ func (c *Client) Validate(r *http.Request) (bool, error) {
 		c.log.Debug("captcha:Validate invalid method: " + r.Method)
 		return false, nil
 	}
-	var response = r.FormValue(c.infoProvider.response)
+	var response = c.formResponse(r)
 	if response == "" {
 		c.log.Debug("captcha:Validate no captcha response found in request")
 		return false, nil

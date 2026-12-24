@@ -62,7 +62,7 @@ func TestSolvedCaptchaSubmission(t *testing.T) {
 			if rw.Code != tt.wantCode {
 				t.Errorf("status = %d, want %d", rw.Code, tt.wantCode)
 			}
-			if tt.wantCode == http.StatusFound && rw.Header().Get("Location") != "http://example.com/page?a=1" {
+			if tt.wantCode == http.StatusFound && rw.Header().Get("Location") != "/page?a=1" {
 				t.Errorf("Location = %q", rw.Header().Get("Location"))
 			}
 			if tt.wantNext != (nextBody == tt.body) {
