@@ -45,7 +45,6 @@ const (
 	crowdsecCapiLoginRoute          = "v2/watchers/login"
 	crowdsecCapiStreamRoute         = "v2/decisions/stream"
 	cacheTimeoutKey                 = "updated"
-	appsecOrigin                    = "appsec"
 	appsecChallengePathPrefix       = "/crowdsec-internal/challenge/"
 	appsecResponseBodyLimit         = 1 << 20 // 1 MiB
 	statusClientClosedRequest       = 499
@@ -576,7 +575,7 @@ func (bouncer *Bouncer) handleAppsecDecisionServeHTTP(rw http.ResponseWriter, re
 	case decision == nil || decision.Action == configuration.ActionAllow:
 		return false
 	case decision.Action == configuration.ActionChallenge:
-		bouncer.handleAppsecResponseServeHTTP(rw, req, remoteIP, decision)
+		bouncer.handleAppsecResponseServeHTTP(rw, req, decision)
 		return true
 	}
 	// Unknown actions, set by SetRemediation() in an AppSec hook, follow remediationFallback like LAPI decisions.
@@ -585,13 +584,13 @@ func (bouncer *Bouncer) handleAppsecDecisionServeHTTP(rw http.ResponseWriter, re
 	case remediation == "":
 		return false
 	case remediation == cache.CaptchaValue && bouncer.captchaClient.Valid && req.Method != http.MethodHead:
-		return bouncer.handleCaptchaServeHTTP(rw, req, remoteIP, appsecOrigin)
+		return bouncer.handleCaptchaServeHTTP(rw, req, remoteIP, "")
 	case decision.HTTPStatus >= http.StatusOK && decision.HTTPStatus <= 599:
 		// An AppSec ban with http_status set by SetReturnCode(), response with it.
-		bouncer.handleBanStatusServeHTTP(rw, req, remoteIP, configuration.ReasonAPPSEC, appsecOrigin, decision.HTTPStatus)
+		bouncer.handleBanStatusServeHTTP(rw, req, remoteIP, configuration.ReasonAPPSEC, "", decision.HTTPStatus)
 		return true
 	default:
-		bouncer.handleBanServeHTTP(rw, req, remoteIP, configuration.ReasonAPPSEC, appsecOrigin)
+		bouncer.handleBanServeHTTP(rw, req, remoteIP, configuration.ReasonAPPSEC, "")
 		return true
 	}
 }
@@ -607,11 +606,7 @@ func (bouncer *Bouncer) handleAppsecErrorServeHTTP(rw http.ResponseWriter, req *
 	}
 }
 
-func (bouncer *Bouncer) handleAppsecResponseServeHTTP(rw http.ResponseWriter, req *http.Request, remoteIP string, decision *AppSecResponse) {
-	if !strings.HasPrefix(req.URL.Path, appsecChallengePathPrefix) {
-		countDropped(appsecOrigin, remoteIP)
-	}
-
+func (bouncer *Bouncer) handleAppsecResponseServeHTTP(rw http.ResponseWriter, req *http.Request, decision *AppSecResponse) {
 	// The challenge's own headers, set by CrowdSec, may replace this one.
 	rw.Header().Set("Cache-Control", configuration.NoStore)
 	for name, values := range decision.UserHeaders {

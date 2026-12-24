@@ -1544,7 +1544,7 @@ func Test_reportMetrics(t *testing.T) {
 	countProcessed("192.0.2.1")
 	countProcessed("2001:db8::1")
 	countDropped("lists:firehol_level1", "192.0.2.1")
-	countDropped("appsec", "2001:db8::1")
+	countDropped("crowdsec", "2001:db8::1")
 	countDropped("", "192.0.2.1")
 	if err := reportMetrics(bouncer); err != nil {
 		t.Fatal(err)
@@ -1570,7 +1570,7 @@ func Test_reportMetrics(t *testing.T) {
 	}
 	want := map[string]int64{
 		"dropped lists:firehol_level1 ipv4": 1,
-		"dropped appsec ipv6":               1,
+		"dropped crowdsec ipv6":             1,
 		"processed  ipv4":                   1,
 		"processed  ipv6":                   1,
 	}
