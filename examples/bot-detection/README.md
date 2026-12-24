@@ -70,5 +70,5 @@ challenges them, so the acquisition config is wrong rather than the bouncer.
 [Output of cscli metrics appsec](../../../../../..)
 
 [Failed challenge Crowdsec bot detected](../../../../../..)
-> Bot detection is flagged **Alpha** by CrowdSec. The challenge needs SSE4.1 and
-> writable-executable memory, so hardened or older clients cannot solve it.
+> The machine running CrowdSec must be `arm64`, or `amd64` with SSE4.1, and must let CrowdSec map
+> executable memory, which W^X hardening, seccomp or SELinux can deny. Clients need JavaScript and cookies.

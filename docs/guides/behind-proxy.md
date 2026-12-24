@@ -55,7 +55,7 @@ forwardedHeadersTrustedIps:
 
 ## Try it
 
-The [behind-proxy example](https://github.com/maxlerebourg/crowdsec-bouncer-traefik-plugin/tree/main/examples/behind-proxy) puts a second Traefik, named `cloudflare`, in front of the one running the plugin:
+The [behind-proxy example](https://github.com/maxlerebourg/crowdsec-bouncer-traefik-plugin/tree/main/examples/behind-proxy) puts a second Traefik, named `cloudflare`, in front of the one running the plugin. Start it, then open <http://localhost/foo>:
 
 ```bash
 make run_behindproxy
@@ -67,10 +67,10 @@ make run_behindproxy
     --8<-- "examples/behind-proxy/docker-compose.yml"
     ```
 
-??? example "examples/behind-proxy/cloudflare-exemple.yaml: routes of the front proxy"
+??? example "examples/behind-proxy/cloudflare-example.yaml: routes of the front proxy"
 
     ```yaml
-    --8<-- "examples/behind-proxy/cloudflare-exemple.yaml"
+    --8<-- "examples/behind-proxy/cloudflare-example.yaml"
     ```
 
 !!! tip "Kubernetes"
