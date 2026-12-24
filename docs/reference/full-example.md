@@ -59,6 +59,7 @@ http:
           crowdsecLapiOrigins:
             - crowdsec
             - cscli
+          crowdsecLapiScenariosContaining: []
           crowdsecLapiScenariosNotContaining:
             - crowdsecurity/http-crawl-non_statics
           crowdsecLapiTLSInsecureVerify: false

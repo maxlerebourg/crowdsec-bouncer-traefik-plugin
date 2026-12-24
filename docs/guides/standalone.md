@@ -15,8 +15,9 @@ With `crowdsecMode: alone`, the plugin works **without any CrowdSec instance**. 
 Register a machine on the Central API ([documentation](https://docs.crowdsec.net/docs/central_api/intro)):
 
 ```bash
-LOGIN=...      # choose a machine id
-PASSWORD=...   # choose a password
+LOGIN=$(openssl rand -hex 24)      # machine id: 48 letters and digits
+PASSWORD=$(openssl rand -hex 32)
+echo "$LOGIN $PASSWORD"
 curl -X POST "https://api.crowdsec.net/v2/watchers" \
   -H "accept: application/json" -H "Content-Type: application/json" \
   -d "{ \"password\": \"$PASSWORD\", \"machine_id\": \"$LOGIN\" }"

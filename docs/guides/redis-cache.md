@@ -34,9 +34,9 @@ Writes go to `redisCacheHost`; reads are spread round-robin across `redisCacheRe
 | `redisCacheUnreachableBlock` | Effect |
 | --- | --- |
 | `true` (default) | Requests are blocked |
-| `false` | Requests go through, unchecked |
+| `false` | Requests go through without an IP check (AppSec still applies) |
 
-Each request also waits about one second for Redis while it is unreachable.
+Each request also waits up to 2 seconds when the Redis host does not answer; a refused connection fails at once. A missing or wrong password does not count as unreachable: requests are blocked or hang, whatever this option.
 
 ## Try it
 

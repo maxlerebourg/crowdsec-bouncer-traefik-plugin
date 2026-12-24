@@ -16,6 +16,7 @@ Traefik looks for local plugins in `./plugins-local`, relative to its working di
         └── github.com
             └── maxlerebourg
                 └── crowdsec-bouncer-traefik-plugin
+                    ├── .traefik.yml
                     ├── bouncer.go
                     ├── go.mod
                     ├── pkg/

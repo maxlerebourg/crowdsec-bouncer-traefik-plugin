@@ -2,7 +2,7 @@
 
 All options of the middleware, grouped by topic. Names are case-insensitive. Lists (`[]string`) are YAML lists in files and CRDs, and comma-separated strings in labels.
 
-Every option is optional except `enabled`, `crowdsecLapiKey` (or a client certificate) when the plugin talks to the LAPI, and `crowdsecCapiMachineId` and `crowdsecCapiPassword` in `alone` mode.
+Every option is optional except `enabled`, `crowdsecLapiKey` (or a client certificate) when the plugin talks to the LAPI, `crowdsecAppsecKey` or `crowdsecLapiKey` when it uses AppSec, and `crowdsecCapiMachineId` and `crowdsecCapiPassword` in `alone` mode.
 
 !!! tip "Secrets"
 
@@ -102,6 +102,7 @@ See also: [Authenticate with the LAPI](../guides/lapi-authentication.md).
 
 !!! warning "Decision filters"
 
+    - They need plugin v1.8.6 or later. Older versions ignore them without any error.
     - The three filters are not used in `alone` mode. They apply to the whole Traefik instance: set the same values in every middleware.
     - After a change, restart Traefik, and flush Redis if you use it: decisions already cached apply until they expire.
     - In `stream` mode, LAPI sends only the longest decision per IP and type, and picks it before applying these filters. If that one is filtered out, a shorter decision that matches is not sent and **the IP is not blocked** ([crowdsecurity/crowdsec#3373](https://github.com/crowdsecurity/crowdsec/issues/3373)). `live` and `none` mode are not affected.
@@ -151,6 +152,7 @@ See also: [Operating modes](../concepts/modes.md).
 - In `stream` and `alone` mode, the number of consecutive failed updates tolerated: traffic is blocked from the next failure on (`0` blocks on the first one, set -1 to never block)
 - Must be `-1` or more
 - In `live` and `none` mode, only `-1` has an effect: a request is let through instead of blocked when Crowdsec cannot be reached. Any other value blocks on the first failure, there is no failure counter on that path.
+- `-1` also lets everything through when the LAPI rejects the key, which `live` and `none` mode only log at `DEBUG`: check the key before you set it.
 
 ### `streamStartupBlock` { #streamstartupblock }
 
@@ -158,6 +160,7 @@ See also: [Operating modes](../concepts/modes.md).
 - When `true`, plugin initialization waits for Crowdsec to be ready before serving traffic.
 - **Warning**: When `false`, all requests bypass remediation until the first stream sync completes — banned IPs will be allowed through during this window. If that sync fails, `updateMaxFailure` applies as for any later update. Only disable when startup availability is more important than blocking at startup.
 - When `true` and the first sync fails, the plugin still starts, and `updateMaxFailure` decides whether it blocks.
+- In `alone` mode, a failed login to the Central API stops the middleware from starting, whatever this option.
 
 ### `defaultDecisionSeconds` { #defaultdecisionseconds }
 
@@ -245,7 +248,7 @@ See also: [Captcha](../guides/captcha.md).
 ### `captchaProvider` { #captchaprovider }
 
 - Provider to validate the captcha, expected values are: `hcaptcha`, `recaptcha`, `turnstile` or `custom`
-- Also used when AppSec answers with a `captcha` action. Without a provider, those requests are banned.
+- Also used when AppSec answers with a `captcha` action. Without a provider, those requests follow `remediationFallback` (`ban` by default).
 
 ### `captchaSiteKey` { #captchasitekey }
 
@@ -321,7 +324,7 @@ See also: [AppSec](../guides/appsec.md), [Bot detection](../guides/bot-detection
 
 ### `crowdsecAppsecPath` { #crowdsecappsecpath }
 
-- Crowdsec Appsec Server available on this path. Appended to `crowdsecAppsecHost`. Need to finish with "/".
+- Crowdsec Appsec Server available on this path. Appended to `crowdsecAppsecHost`. Must be the same as `path` in the AppSec acquisition, including any trailing "/".
 
 ### `crowdsecAppsecKey` { #crowdsecappseckey }
 
@@ -368,7 +371,7 @@ See also: [AppSec](../guides/appsec.md), [Bot detection](../guides/bot-detection
 ### `crowdsecAppsecUnreadableBodyBlock` { #crowdsecappsecunreadablebodyblock }
 
 - Behaviour when the request body cannot be buffered for inspection: an HTTP/2 or HTTP/3 `POST`, `PUT`, or `PATCH` request without a `Content-Length` whose `Content-Type` is gRPC or a Connect stream (`application/grpc`, `application/grpc+*`, `application/connect+*`). When `true` the request is blocked outright. When `false` it is forwarded to the Appsec Server with headers only (the body is left to stream through untouched). The `Content-Type` is set by the client, so with `false` any client can skip body inspection this way. Prefer keeping `true` and listing your gRPC services in `crowdsecAppsecExcludedLocations`, bound to their host.
-- Other HTTP/2 and HTTP/3 `POST`, `PUT`, and `PATCH` bodies without a `Content-Length` (including `application/grpc-web*`) are read up to `crowdsecAppsecBodyLimit` and inspected like any other body.
+- Other HTTP/2 and HTTP/3 `POST`, `PUT`, and `PATCH` bodies without a `Content-Length` (including `application/grpc-web*`) are read up to `crowdsecAppsecBodyLimit` and inspected like any other body. With any other method, such a body is not inspected: AppSec only gets the method, URI and headers.
 - Not supported:
     - gRPC, unary calls included: blocked with the default `true`. Set this option to `false`, or add the service to `crowdsecAppsecExcludedLocations`.
     - Any other long-lived request stream: the plugin waits for a body that never ends, and the request fails after Traefik's `readTimeout` (60 seconds by default), whatever this option. Add its location to `crowdsecAppsecExcludedLocations`.
@@ -415,7 +418,7 @@ See also: [Redis cache](../guides/redis-cache.md).
 
 ### `redisCacheUnreachableBlock` { #rediscacheunreachableblock }
 
-- Block request when Redis is unreachable (if Redis is unreachable, 1-second delay is added to each request)
+- Block request when Redis is unreachable (up to 2 seconds are added to each request when its host does not answer)
 
 ## Standalone mode (CAPI)
 
@@ -447,3 +450,5 @@ See also: [Standalone mode](../guides/standalone.md).
 | --- | --- |
 | `banHtmlFilePath` | [`banFilePath`](#banfilepath) |
 | `captchaHtmlFilePath` | [`captchaFilePath`](#captchafilepath) |
+
+Remove the old name when you switch: `captchaHtmlFilePath` wins over `captchaFilePath` when both are set.

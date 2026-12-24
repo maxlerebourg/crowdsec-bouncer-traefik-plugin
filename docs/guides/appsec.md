@@ -90,7 +90,7 @@ $ docker exec crowdsec cscli alerts list
 
     - gRPC, unary calls included, is blocked with the default `crowdsecAppsecUnreadableBodyBlock: true`. Rather than setting it to `false` (any client can then skip body inspection by choosing that `Content-Type`), list your gRPC services in `crowdsecAppsecExcludedLocations`, bound to their host.
     - Any other long-lived request stream makes the plugin wait for a body that never ends: the request fails after Traefik's `readTimeout` (60 s by default). Exclude its location.
-    - Other HTTP/2 and HTTP/3 bodies without `Content-Length` (including `application/grpc-web*`) are read up to the limit and inspected.
+    - Other HTTP/2 and HTTP/3 `POST`, `PUT` and `PATCH` bodies without `Content-Length` (including `application/grpc-web*`) are read up to the limit and inspected. With any other method (`DELETE`, `GET`, ...), such a body is **not inspected**: AppSec only gets the method, URI and headers.
 
 ## Excluded locations
 

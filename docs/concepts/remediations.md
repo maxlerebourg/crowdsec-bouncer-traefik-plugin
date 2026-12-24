@@ -4,7 +4,7 @@ A **remediation** is what the plugin does to a request it does not let through. 
 
 | Remediation | Source | What the client gets |
 | --- | --- | --- |
-| `ban` | LAPI decision, AppSec block | `remediationStatusCode` (`403`), empty or your [ban page](../guides/ban-page.md) |
+| `ban` | LAPI decision, AppSec block | `remediationStatusCode` (`403`; for AppSec, its own status), empty or your [ban page](../guides/ban-page.md) |
 | `captcha` | LAPI decision, AppSec `captcha` action | The [captcha page](../guides/captcha.md); once solved, access for `captchaGracePeriodSeconds` |
 | `challenge` | AppSec bot detection | The challenge page served by AppSec, relayed as is. See [bot detection](../guides/bot-detection.md) |
 
@@ -78,7 +78,7 @@ When an IP has several decisions:
 | Option | Effect |
 | --- | --- |
 | `remediationHeadersCustomName` | Adds a response header with the remediation applied: `ban`, `captcha`, `challenge`, or `solved-captcha` |
-| `traceHeadersCustomName` | Copies the value of this request header (such as `X-Request-ID`) into the ban page, so users can quote it |
+| `traceHeadersCustomName` | Makes the value of this request header (such as `X-Request-ID`) available as `{{ .TraceID }}` in your [ban page](../guides/ban-page.md#placeholders), so users can quote it |
 
 With `remediationHeadersCustomName: cs-remediation`:
 

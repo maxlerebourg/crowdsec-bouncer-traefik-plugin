@@ -67,7 +67,7 @@ The same middleware for the Docker, Kubernetes and Nomad providers is in [config
 | `crowdsecMode` | How decisions are fetched |
 | --- | --- |
 | `live` (default) | Asks the LAPI on the first request of an IP, then caches the answer |
-| `stream` (recommended) | Pulls all decisions every `updateIntervalSeconds` into the cache: no call to CrowdSec on the request path |
+| `stream` (recommended) | Pulls all decisions every `updateIntervalSeconds` into the cache: no call to the LAPI on the request path |
 | `none` | Asks the LAPI on every request, without cache |
 | `alone` | Pulls the community blocklist from the Central API, without a local CrowdSec |
 | `appsec` | Only checks requests with AppSec, without LAPI decisions |

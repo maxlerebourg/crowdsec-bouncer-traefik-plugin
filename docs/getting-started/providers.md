@@ -84,12 +84,15 @@ Option names are case-insensitive in labels and annotations. The [configuration 
 
     ```hcl
     service {
-      name = "whoami"
+      name     = "whoami"
+      port     = "http"
+      provider = "nomad"
       tags = [
         "traefik.enable=true",
         "traefik.http.routers.whoami.middlewares=crowdsec@nomad",
         "traefik.http.middlewares.crowdsec.plugin.bouncer.enabled=true",
         "traefik.http.middlewares.crowdsec.plugin.bouncer.crowdsecMode=stream",
+        "traefik.http.middlewares.crowdsec.plugin.bouncer.crowdsecLapiHost=<LAPI address>:8080",
         "traefik.http.middlewares.crowdsec.plugin.bouncer.crowdsecLapiKeyFile=/secrets/bouncer_key",
       ]
     }

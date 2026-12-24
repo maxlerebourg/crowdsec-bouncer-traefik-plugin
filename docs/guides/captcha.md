@@ -129,7 +129,7 @@ The form must POST the provider's response field back to the same URL; the bundl
 
 ## Custom provider
 
-`captchaProvider: custom` works with any service that follows the same pattern as hCaptcha: a script that renders a widget in a `div`, and a verification endpoint that takes the `secret` and `response` as `application/x-www-form-urlencoded`.
+`captchaProvider: custom` works with any service that follows the same pattern as hCaptcha: a script that renders a widget in a `div`, and a verification endpoint that takes the `secret` and `response` as `application/x-www-form-urlencoded` and answers with `Content-Type: application/json` and a boolean `success` field.
 
 | Option | Meaning | hCaptcha equivalent |
 | --- | --- | --- |

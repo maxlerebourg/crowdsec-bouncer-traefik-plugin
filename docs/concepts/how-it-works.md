@@ -29,7 +29,7 @@ flowchart TB
 
 ## What happens on a request
 
-1. **Client IP.** The plugin takes the client IP from the TCP peer, or from the [`forwardedHeadersCustomName`](../guides/behind-proxy.md) header when the peer is a trusted proxy.
+1. **Client IP.** The plugin takes the client IP from the TCP peer, or from the [`forwardedHeadersCustomName`](../guides/behind-proxy.md) header when the peer is in `forwardedHeadersTrustedIps`, or from any peer when that list is empty.
 2. **Trusted clients.** If that client IP is in [`clientTrustedIps`](../guides/trusted-ips.md), the request goes through without any check.
 3. **IP decision.** Depending on the [mode](modes.md), the plugin reads the decision from its cache or asks the LAPI. A `ban` gets `remediationStatusCode` (`403`); a `captcha` gets the captcha page unless the client solved one recently.
 4. **AppSec.** If `crowdsecAppsecEnabled` is set, the plugin forwards the request to AppSec, which may block it even though the IP has no decision.
@@ -48,9 +48,9 @@ The cache is shared by every CrowdSec middleware of a Traefik instance: an IP ba
 
 | Destination | When | Content |
 | --- | --- | --- |
-| LAPI `/v1/decisions/stream` | Every `updateIntervalSeconds` in `stream` mode | Only decision changes since the previous call |
+| LAPI `/v1/decisions/stream` | Every `updateIntervalSeconds` in `stream` mode | The full list on the first call, then only the changes |
 | LAPI `/v1/decisions` | Per uncached IP in `live` mode, every request in `none` mode | The client IP |
-| AppSec | Every request, when enabled | Method, URI, headers and up to `crowdsecAppsecBodyLimit` bytes of body |
+| AppSec | When enabled, every request that passed the IP check, except [excluded locations](../guides/appsec.md#excluded-locations) | Method, URI, headers and up to `crowdsecAppsecBodyLimit` bytes of body |
 | LAPI `/v1/usage-metrics` | Every `metricsUpdateIntervalSeconds`, unless `0`. Never in `appsec` mode; to the CAPI in `alone` mode | Requests processed, and dropped by decision origin |
 | CrowdSec CAPI | Every 2 hours in `alone` mode | Login and blocklist download |
 | Captcha provider | When a client submits a captcha | The captcha response, for verification |

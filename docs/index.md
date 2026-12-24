@@ -65,7 +65,7 @@ The plugin is the **bouncer**: it enforces these decisions inside Traefik.
 
     ---
 
-    In `stream` mode decisions are cached in memory (or Redis) and refreshed in the background: no call to CrowdSec on the request path.
+    In `stream` mode decisions are cached in memory (or Redis) and refreshed in the background: no call to the LAPI on the request path.
 
     [:octicons-arrow-right-24: Operating modes](concepts/modes.md)
 

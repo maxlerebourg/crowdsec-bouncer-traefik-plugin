@@ -12,12 +12,12 @@ Plugin lines are tagged `component=CrowdsecBouncerTraefikPlugin`. With `logLevel
 
 ```text
 level=DEBUG msg="ServeHTTP ip:172.18.0.1 isTrusted:false" component=CrowdsecBouncerTraefikPlugin
-level=DEBUG msg="ServeHTTP ip:172.18.0.1 cache:hit isBanned:c" component=CrowdsecBouncerTraefikPlugin
+level=DEBUG msg="ServeHTTP ip:172.18.0.1 cache:hit isBanned:c|cscli" component=CrowdsecBouncerTraefikPlugin
 level=DEBUG msg="handleRemediationServeHTTP ip:172.18.0.1 remediation:c" component=CrowdsecBouncerTraefikPlugin
 level=DEBUG msg="captcha:Check ip:172.18.0.1 pass:false" component=CrowdsecBouncerTraefikPlugin
 ```
 
-Cache values: `t` banned, `c` captcha, `f` not banned.
+Cache values: `t` banned or `c` captcha, followed by the decision origin, and `f` not banned.
 
 !!! warning
 

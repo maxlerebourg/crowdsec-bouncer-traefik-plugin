@@ -87,16 +87,12 @@ crowdsecLapiTlsCertificateBouncerFile: /etc/traefik/certs/bouncer.pem
 crowdsecLapiTlsCertificateBouncerKeyFile: /etc/traefik/certs/bouncer-key.pem
 ```
 
-The [tls-auth example](https://github.com/maxlerebourg/crowdsec-bouncer-traefik-plugin/tree/main/examples/tls-auth) runs both variants side by side:
+The [tls-auth example](https://github.com/maxlerebourg/crowdsec-bouncer-traefik-plugin/tree/main/examples/tls-auth) runs `/bar`, which authenticates with a **client certificate**. Its commented `whoami-foo` service shows the other variant, an **API key** over HTTPS: to try it, comment out `whoami-bar`, which defines the same middleware, and use the value of `BOUNCER_KEY_TRAEFIK_FOO` as the key.
 
-- `/foo` authenticates with an **API key** over HTTPS, after verifying the server certificate with the CA;
-- `/bar` authenticates with a **client certificate**.
-
-A sidecar container generates the PKI with [`gencerts.sh`](https://github.com/maxlerebourg/crowdsec-bouncer-traefik-plugin/blob/main/examples/tls-auth/gencerts.sh) into a shared volume, then exits. The script must be in the same directory as its PKI inputs, [`examples/tls-auth/in/`](https://github.com/maxlerebourg/crowdsec-bouncer-traefik-plugin/tree/main/examples/tls-auth/in).
+A sidecar container generates the PKI with [`gencerts.sh`](https://github.com/maxlerebourg/crowdsec-bouncer-traefik-plugin/blob/main/examples/tls-auth/gencerts.sh) into a shared volume, then exits. It reads its inputs from `/in`, mounted from [`examples/tls-auth/in/`](https://github.com/maxlerebourg/crowdsec-bouncer-traefik-plugin/tree/main/examples/tls-auth/in).
 
 ```bash
 make run_tlsauth
-curl http://localhost:8000/foo
 curl http://localhost:8000/bar
 ```
 

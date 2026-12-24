@@ -28,7 +28,7 @@ Set `remediationHeadersCustomName` (for example `cs-remediation`) to see what th
 | Cause | Check / fix |
 | --- | --- |
 | Wrong LAPI key | `cscli bouncers list`: is the bouncer there, with a recent *Last API pull*? Logs show `statusCode:403` (at `DEBUG` in `live` mode) |
-| LAPI unreachable | Logs show `crowdsecQuery:unreachable`. Check `crowdsecLapiHost` and the network. `updateMaxFailure: -1` lets traffic through while CrowdSec is down |
+| LAPI unreachable | Logs show `crowdsecQuery:unreachable` (at `DEBUG` in `live` mode). Check `crowdsecLapiHost` and the network. `updateMaxFailure: -1` lets traffic through while CrowdSec is down |
 | AppSec unreachable | `crowdsecAppsecUnreachableBlock: true` (default) blocks. Check `crowdsecAppsecHost` and the AppSec acquisition |
 | Redis unreachable | `redisCacheUnreachableBlock: true` (default) blocks |
 | Your proxy's IP is banned | Every client gets its ban: configure [forwarded headers](guides/behind-proxy.md) |
@@ -40,6 +40,8 @@ Set `remediationHeadersCustomName` (for example `cs-remediation`) to see what th
 | `enabled` is not `true` | Shown on the dashboard |
 | The decision is on another IP | Behind a proxy, the plugin sees the proxy's IP: configure [forwarded headers](guides/behind-proxy.md) |
 | Client in `clientTrustedIps` | Trusted clients skip all checks |
+| The decision is on a range, in `stream` or `alone` mode | Only decisions on a single IP [are applied there](concepts/modes.md#stream): use `live` mode |
+| `updateMaxFailure: -1` with a wrong key or an unreachable LAPI | `cscli bouncers list` shows no recent *Last API pull* |
 | Captcha shown as 200 | The captcha page answers with status `200`: check the page, or the remediation header |
 | CrowdSec does not parse Traefik's logs, so no decision is ever taken | `cscli metrics show acquisition parsers`; access logs enabled and shared with CrowdSec; `crowdsecurity/traefik` collection installed |
 | `streamStartupBlock: false` | Requests bypass remediation until the first stream update succeeds |

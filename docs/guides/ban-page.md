@@ -32,7 +32,7 @@ The file is a Go template. These placeholders are replaced on each response:
 | Placeholder | Value |
 | --- | --- |
 | `{{ .ClientIP }}` | The IP the decision applies to |
-| `{{ .RemediationReason }}` | Why the request was blocked: `LAPI` (IP decision), `APPSEC` (WAF) or `TECHNICAL_ISSUE` (CrowdSec, Redis, ... unreachable) |
+| `{{ .RemediationReason }}` | Why the request was blocked: `LAPI` (IP decision, or LAPI unreachable in `live` and `none` mode), `APPSEC` (WAF, or AppSec unreachable) or `TECHNICAL_ISSUE` (Redis error, failed updates in `stream` and `alone` mode, unreadable client IP) |
 | `{{ .TraceID }}` | Value of the request header named by `traceHeadersCustomName`, such as `X-Request-ID` |
 
 For example, to tell your users why they are blocked:
@@ -48,7 +48,7 @@ For example, to tell your users why they are blocked:
 
 !!! tip "Content-Security-Policy"
 
-    The ban page gets none of your default Content-Security-Policy: write the policy you need in the template.
+    A `headers` middleware listed before the bouncer also applies its Content-Security-Policy to the ban page. Listed after the bouncer, it does not: write the policy you need in the template.
 
 ## Try it
 

@@ -1,15 +1,15 @@
 # AppSec bot detection
 
-AppSec bot detection, added in CrowdSec 1.8.0, answers a suspicious request with a **challenge page** instead of a plain block. The browser solves a proof of work, gets a cookie, and its next requests go through. The plugin relays what AppSec sends back: status code, body, cookies and headers.
+AppSec bot detection, added in CrowdSec 1.8.0, answers every request that has no valid challenge cookie with a **challenge page**, except known good bots and the paths of the exclusion configs. The browser solves a proof of work, gets a cookie, and its next requests go through. Exclude your API clients and monitoring: they cannot solve it. The plugin relays what AppSec sends back: status code, body, cookies and headers.
 
 | Requirement | Version |
 | --- | --- |
 | CrowdSec | 1.8.0+ |
 | Plugin | 1.8.0+ |
 
-!!! warning "Alpha"
+!!! warning "CrowdSec host requirements"
 
-    CrowdSec flags bot detection as **Alpha**. The challenge needs SSE4.1 and writable-executable memory, so hardened or older clients cannot solve it.
+    The machine running CrowdSec must be `arm64`, or `amd64` with SSE4.1, and must let CrowdSec map executable memory, which W^X hardening, seccomp or SELinux can deny. Clients need JavaScript and cookies.
 
 CrowdSec documentation: [intro](https://docs.crowdsec.net/docs/appsec/bot_detection/intro), [enable](https://docs.crowdsec.net/docs/appsec/bot_detection/enable), [challenge protocol](https://docs.crowdsec.net/docs/appsec/bot_detection/challenge_protocol).
 
@@ -23,7 +23,7 @@ The challenge page loads its fingerprint script (`/crowdsec-internal/challenge/f
 - "traefik.http.routers.my-router.rule=PathPrefix(`/my-app`) || PathPrefix(`/crowdsec-internal`)"
 ```
 
-Your backend never sees these requests: the plugin forwards them to AppSec and returns its answer, or `404` when AppSec does not serve them, for example when it is unreachable. CrowdSec requires the bouncer to forward `/crowdsec-internal/challenge/*` unchanged. Clients in `clientTrustedIps` bypass the plugin, so they are the only exception.
+Your backend never sees these requests: the plugin forwards them to AppSec and returns its answer, or `404` when AppSec does not serve them. When AppSec is unreachable they get a `403`, or a `404` with `crowdsecAppsecUnreachableBlock: false`. CrowdSec requires the bouncer to forward `/crowdsec-internal/challenge/*` unchanged. Clients in `clientTrustedIps` bypass the plugin, so they are the only exception.
 
 ### 2. Keep `crowdsecAppsecBodyLimit` above 0
 
