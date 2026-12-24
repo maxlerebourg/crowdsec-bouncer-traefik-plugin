@@ -13,7 +13,7 @@ hide:
 <p class="cs-hero__lead">A Traefik middleware that enforces CrowdSec decisions on every request: ban or challenge malicious IPs, and stop attacks with the AppSec WAF before they reach your services.</p>
 
 <div class="cs-hero__actions" markdown>
-[Get started](getting-started/quick-start.md){ .md-button .md-button--primary }
+[Get started :octicons-arrow-right-24:](getting-started/quick-start.md){ .md-button .md-button--primary }
 [Configuration](reference/configuration.md){ .md-button }
 </div>
 
@@ -35,9 +35,9 @@ CrowdSec is an open-source, collaborative IPS. Its agent reads your logs (here, 
 
 The plugin is the **bouncer**: it enforces these decisions inside Traefik.
 
-<div class="grid cards" markdown>
+<div class="grid cards cs-features" markdown>
 
--   :material-shield-lock: **Block IPs**
+-   :material-shield-lock:{ .lg .middle } **Block IPs**
 
     ---
 
@@ -45,7 +45,7 @@ The plugin is the **bouncer**: it enforces these decisions inside Traefik.
 
     [:octicons-arrow-right-24: Remediations](concepts/remediations.md)
 
--   :material-robot-confused: **Challenge with a captcha**
+-   :material-robot-confused:{ .lg .middle } **Challenge with a captcha**
 
     ---
 
@@ -53,7 +53,7 @@ The plugin is the **bouncer**: it enforces these decisions inside Traefik.
 
     [:octicons-arrow-right-24: Captcha guide](guides/captcha.md)
 
--   :material-wall-fire: **Web Application Firewall**
+-   :material-wall-fire:{ .lg .middle } **Web Application Firewall**
 
     ---
 
@@ -61,7 +61,7 @@ The plugin is the **bouncer**: it enforces these decisions inside Traefik.
 
     [:octicons-arrow-right-24: AppSec guide](guides/appsec.md)
 
--   :material-lightning-bolt: **Fast**
+-   :material-lightning-bolt:{ .lg .middle } **Fast**
 
     ---
 
@@ -94,8 +94,20 @@ flowchart LR
 | CrowdSec | Any version with the LAPI. AppSec needs **1.6.0+**, bot detection **1.8.0+** |
 | Plugin | AppSec from **1.2.0**, bot detection from **1.8.0** |
 
-!!! tip "Where to go next"
+## Where to go next
 
-    - New to the plugin? Follow the [quick start](getting-started/quick-start.md).
-    - Adding it to an existing Traefik? Read [installation](getting-started/installation.md).
-    - Looking for a ready-made setup? Browse the [examples](examples.md).
+<div class="grid cards cs-next" markdown>
+
+-   [:material-rocket-launch:{ .lg .middle } __Quick start__](getting-started/quick-start.md)
+
+    New to the plugin? Run the demo stack with Docker Compose and ban your own IP.
+
+-   [:material-tune-variant:{ .lg .middle } __Installation__](getting-started/installation.md)
+
+    Adding it to an existing Traefik? Declare the plugin and create the middleware.
+
+-   [:material-folder-play:{ .lg .middle } __Examples__](examples.md)
+
+    Looking for a ready-made setup? Browse the examples, from Redis to Kubernetes.
+
+</div>

@@ -20,14 +20,14 @@ theme:
     - media: "(prefers-color-scheme: light)"
       scheme: default
       primary: deep purple
-      accent: amber
+      accent: deep purple
       toggle:
         icon: material/brightness-7
         name: Switch to dark mode
     - media: "(prefers-color-scheme: dark)"
       scheme: slate
       primary: deep purple
-      accent: amber
+      accent: deep purple
       toggle:
         icon: material/brightness-4
         name: Switch to system preference
@@ -47,6 +47,9 @@ theme:
 
 extra_css:
   - stylesheets/extra.css
+
+extra_javascript:
+  - javascripts/camelcase.js
 
 markdown_extensions:
   - admonition

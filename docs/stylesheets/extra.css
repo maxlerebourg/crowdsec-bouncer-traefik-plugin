@@ -10,7 +10,7 @@
   .cs-hero {
     grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
     gap: 2.5rem;
-    margin: 0 0 3.5rem;
+    margin: 0 0 2rem;
   }
 }
 
@@ -42,14 +42,38 @@
 }
 
 .cs-hero__actions .md-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
   margin: 0;
+  padding: 0.7em 1.6em;
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+
+.cs-hero__actions .md-button:not(.md-button--primary) {
+  background: transparent;
+  color: var(--md-typeset-a-color);
+  box-shadow: inset 0 0 0 0.1rem var(--md-typeset-a-color);
+}
+
+.cs-hero__actions .md-button:not(.md-button--primary):hover {
+  background: var(--md-accent-fg-color--transparent);
+}
+
+.cs-hero__actions .md-button .twemoji {
+  transition: transform 125ms;
+}
+
+.cs-hero__actions .md-button:hover .twemoji {
+  transform: translateX(0.15rem);
 }
 
 .cs-hero__meta,
 .cs-hero__meta > p {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.5rem;
+  gap: 0.4rem 1.2rem;
   margin: 0;
   font-size: 0.72rem;
   color: var(--md-default-fg-color--light);
@@ -70,9 +94,6 @@
   align-items: center;
   gap: 0.3rem;
   white-space: nowrap;
-  padding: 0.2rem 0.65rem;
-  border-radius: 1rem;
-  background: var(--md-default-fg-color--lightest);
 }
 
 .cs-hero__image {
@@ -101,4 +122,72 @@
   border: 1px solid var(--md-default-fg-color--lightest);
   border-radius: 0.2rem;
   background: #fff;
+}
+
+.md-typeset .cs-features .twemoji,
+.md-typeset .cs-next .twemoji {
+  color: var(--md-typeset-a-color);
+}
+
+@media screen and (min-width: 45em) {
+  .md-typeset .grid.cards.cs-features {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.md-typeset .grid.cards.cs-next > ul > li > p:first-child > a {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  color: var(--md-typeset-color);
+  text-decoration: none;
+}
+
+.md-typeset .grid.cards.cs-next > ul > li:hover > p:first-child > a {
+  color: var(--md-typeset-a-color);
+}
+
+.md-typeset .md-typeset__table {
+  display: block;
+}
+
+.md-typeset .md-typeset__table table:not([class]) {
+  display: table;
+  width: 100%;
+}
+
+.md-typeset h2 code,
+.md-typeset h3 code,
+.md-typeset h4 code {
+  padding: 0;
+  background: none;
+  color: inherit;
+}
+
+.md-nav--secondary .md-nav__link code {
+  padding: 0;
+  background: none;
+  overflow-wrap: anywhere;
+}
+
+.md-nav--secondary .md-nav__link .md-ellipsis {
+  overflow: visible;
+}
+
+.md-typeset .grid.cards a:not(.md-button) {
+  text-decoration: none;
+}
+
+.md-typeset .grid.cards a:not(.md-button):hover {
+  text-decoration: underline;
+}
+
+@media screen and (min-width: 60em) {
+  .md-typeset table:not([class]) code {
+    white-space: nowrap;
+  }
+
+  .md-typeset table:not([class]) code wbr {
+    display: none;
+  }
 }
