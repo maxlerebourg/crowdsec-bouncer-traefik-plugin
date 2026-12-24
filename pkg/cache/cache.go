@@ -21,6 +21,8 @@ const (
 	CaptchaValue = "c"
 	// CaptchaDoneValue Captcha done string.
 	CaptchaDoneValue = "d"
+	// UnknownValue Decision of a type that is neither ban nor captcha string.
+	UnknownValue = "u"
 	// CacheMiss error string when cache is miss.
 	CacheMiss = "cache:miss"
 	// CacheUnreachable error string when cache is unreachable.
