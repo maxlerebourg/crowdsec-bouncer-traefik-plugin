@@ -1,0 +1,298 @@
+.cs-hero {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1.5rem;
+  align-items: center;
+  margin: 0 0 2.5rem;
+}
+
+@media screen and (min-width: 60em) {
+  .cs-hero {
+    grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
+    gap: 2.5rem;
+    margin: 0 0 2rem;
+  }
+}
+
+.cs-hero h1 {
+  margin: 0 0 0.8rem;
+  font-size: 2.4rem;
+  font-weight: 700;
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+  color: var(--md-typeset-color);
+}
+
+.cs-hero h1 .cs-hero__accent {
+  color: var(--md-primary-fg-color);
+}
+
+.cs-hero__lead {
+  font-size: 1.05rem;
+  line-height: 1.6;
+  color: var(--md-default-fg-color--light);
+  margin: 0 0 1.4rem;
+}
+
+.cs-hero__actions {
+  margin: 0 0 1.2rem;
+}
+
+.cs-hero__actions > p {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  margin: 0;
+}
+
+.cs-hero__actions .md-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin: 0;
+  padding: 0.7em 1.6em;
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+
+.cs-hero__actions .md-button:not(.md-button--primary) {
+  background: transparent;
+  color: var(--md-typeset-a-color);
+  box-shadow: inset 0 0 0 0.1rem var(--md-typeset-a-color);
+}
+
+.cs-hero__actions .md-button:not(.md-button--primary):hover {
+  background: var(--md-accent-fg-color--transparent);
+}
+
+.cs-hero__actions .md-button .twemoji {
+  transition: transform 125ms;
+}
+
+.cs-hero__actions .md-button:hover .twemoji {
+  transform: translateX(0.15rem);
+}
+
+.cs-hero__meta > p {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem 1.2rem;
+  margin: 0;
+  font-size: 0.72rem;
+  color: var(--md-default-fg-color--light);
+}
+
+.cs-hero__image img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.cs-hero .headerlink {
+  display: none;
+}
+
+.cs-hero__meta > p > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  white-space: nowrap;
+}
+
+.cs-hero__image {
+  margin: 0 -1rem;
+}
+
+@media screen and (max-width: 44.9375em) {
+  .cs-hero h1 {
+    font-size: 2rem;
+  }
+}
+
+.md-content__inner:has(> .cs-hero) > .md-content__button {
+  display: none;
+}
+
+.md-content__inner:has(> .cs-hero) {
+  padding-top: 0;
+}
+
+.cs-ban-page {
+  display: block;
+  width: 100%;
+  max-width: 560px;
+  height: 280px;
+  border: 1px solid var(--md-default-fg-color--lightest);
+  border-radius: 0.2rem;
+  background: #fff;
+}
+
+.md-typeset .cs-features .twemoji,
+.md-typeset .cs-next .twemoji {
+  color: var(--md-typeset-a-color);
+}
+
+.md-typeset .cs-features > ul > li > p:first-child .twemoji {
+  margin-right: 0.3rem;
+}
+
+@media screen and (min-width: 45em) {
+  .md-typeset .grid.cards.cs-features {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.md-typeset .grid.cards.cs-next > ul > li > p:first-child > a {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  color: var(--md-typeset-color);
+  text-decoration: none;
+}
+
+.md-typeset .grid.cards.cs-next > ul > li:hover > p:first-child > a {
+  color: var(--md-typeset-a-color);
+}
+
+.md-typeset .md-typeset__table {
+  display: block;
+}
+
+.md-typeset .md-typeset__table table:not([class]) {
+  display: table;
+  width: 100%;
+}
+
+.md-typeset h2 code,
+.md-typeset h3 code,
+.md-typeset h4 code {
+  padding: 0;
+  background: none;
+  color: inherit;
+}
+
+.md-nav--secondary .md-nav__link code {
+  padding: 0;
+  background: none;
+  overflow-wrap: anywhere;
+}
+
+.md-nav--secondary .md-nav__link .md-ellipsis {
+  overflow: visible;
+}
+
+.md-typeset .grid.cards a:not(.md-button) {
+  text-decoration: none;
+}
+
+.md-typeset .grid.cards a:not(.md-button):hover {
+  text-decoration: underline;
+}
+
+@media screen and (min-width: 60em) {
+  .md-typeset table:not([class]) code {
+    white-space: nowrap;
+  }
+
+  .md-typeset table:not([class]) code wbr {
+    display: none;
+  }
+}
+
+.cs-flow {
+  margin: 1.2rem 0;
+}
+
+.cs-flow > svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.cs-flow > .rf-landscape {
+  display: none;
+}
+
+.cs-flow > .rf-portrait {
+  max-width: 24rem;
+  margin: 0 auto;
+}
+
+@media screen and (min-width: 45em) {
+  .cs-flow > .rf-landscape {
+    display: block;
+  }
+
+  .cs-flow > .rf-portrait {
+    display: none;
+  }
+}
+
+.cs-flow--ready .rf-steps {
+  display: none;
+}
+
+.cs-flow--paused .rf-anim {
+  animation-play-state: paused !important;
+}
+
+.cs-flow__controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+  align-items: center;
+  justify-content: center;
+  margin-top: 0.6rem;
+}
+
+.cs-flow__controls button {
+  position: relative;
+  overflow: hidden;
+  padding: 0.35rem 0.7rem;
+  border-radius: 0.2rem;
+  font-size: 0.68rem;
+  color: var(--md-default-fg-color--light);
+  cursor: pointer;
+}
+
+@media screen and (max-width: 44.9375em) {
+  .cs-flow__controls {
+    gap: 0;
+  }
+
+  .cs-flow__controls button {
+    padding: 0.45rem 0.32rem;
+    font-size: 0.6rem;
+  }
+}
+
+.cs-flow__controls button:hover,
+.cs-flow__step[aria-current] {
+  color: var(--md-typeset-a-color);
+  background: var(--md-accent-fg-color--transparent);
+}
+
+.cs-flow__step::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 0;
+  height: 0.1rem;
+  background: var(--md-typeset-a-color);
+  transform: scaleX(var(--cs-progress, 0));
+  transform-origin: 0 50%;
+}
+
+.cs-flow__step:not([aria-current])::after {
+  display: none;
+}
+
+.cs-flow__controls .cs-flow__toggle {
+  padding: 0.3rem;
+  line-height: 0;
+}
+
+.cs-flow__toggle svg {
+  width: 1rem;
+  height: 1rem;
+  fill: currentcolor;
+}

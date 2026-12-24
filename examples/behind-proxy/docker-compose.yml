@@ -17,6 +17,9 @@ services:
     ports:
       - 80:80
       - 8080:8080
+    networks:
+      default:
+        ipv4_address: 172.21.0.5
 
   traefik:
     image: "traefik:v3.8.0"
@@ -74,9 +77,6 @@ services:
       - "traefik.http.routers.router-bar.middlewares=crowdsec@docker" 
       # Definition of the service
       - "traefik.http.services.service-bar.loadbalancer.server.port=80"
-      # Definition of the middleware
-      - "traefik.http.middlewares.crowdsec.plugin.bouncer.enabled=true"
-  
 
   crowdsec:
     image: crowdsecurity/crowdsec:v1.8.2
@@ -93,6 +93,13 @@ services:
       - crowdsec-config-cloudflare:/etc/crowdsec/
     labels:
       - "traefik.enable=false"
+
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: 172.21.0.0/24
+          ip_range: 172.21.0.128/25
 
 volumes:
   logs-traefik:

@@ -31,7 +31,7 @@ Traefik runs the plugin with the [Yaegi](https://github.com/traefik/yaegi) inter
 ## Pull requests
 
 - Branch from `main` and keep each pull request to one change.
-- Add or update tests when you change behavior, and update the README when you add or change an option.
+- Add or update tests when you change behavior, and document a new or changed option in `docs/reference/configuration.md` (a test fails when one is missing). A new documentation page goes in the `mkdocs.yml` nav and in `docs/llms.txt`, which a test also checks.
 - Start the title with an emoji, as in the git history: 🐛 fix, ✨ feature, ⚡ performance, 🔒️ security, 📝 documentation, ✅ tests, ⬆️ dependencies.
 - CI must pass, and a maintainer must review the change before it is merged.
 

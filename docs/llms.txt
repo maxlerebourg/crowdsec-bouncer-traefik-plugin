@@ -1,0 +1,57 @@
+# CrowdSec Bouncer Traefik Plugin
+
+> A Traefik middleware plugin that enforces CrowdSec decisions on every request: it bans IPs (403 or a custom page), shows a captcha, and can forward requests to the CrowdSec AppSec WAF. It works with Traefik v2 and v3, and is configured as a middleware in Traefik's dynamic configuration.
+
+Key facts:
+
+- The plugin is declared in Traefik's static configuration (`experimental.plugins.bouncer`, module `github.com/maxlerebourg/crowdsec-bouncer-traefik-plugin`), and used as a middleware in the dynamic configuration (`plugin.bouncer`).
+- `crowdsecMode` chooses how decisions are fetched: `live` (default), `stream` (recommended), `none`, `alone` (CrowdSec Central API, no local CrowdSec) or `appsec`.
+- All middlewares of a Traefik instance share one decision cache, in memory or in Redis: keep `crowdsecMode`, `updateIntervalSeconds`, `metricsUpdateIntervalSeconds`, the LAPI decision filters and the Redis settings the same in every middleware.
+- Option names are case-insensitive. Secrets can be read from files with the `...File` variant of an option.
+
+## Getting started
+
+- [Quick start](https://maxlerebourg.github.io/crowdsec-bouncer-traefik-plugin/getting-started/quick-start/): run Traefik, CrowdSec and a demo service with Docker Compose, then ban your own IP.
+- [Installation](https://maxlerebourg.github.io/crowdsec-bouncer-traefik-plugin/getting-started/installation/): declare the plugin, create the middleware, let CrowdSec read the Traefik logs, check it works, and which settings are shared between middlewares.
+- [Configuration providers](https://maxlerebourg.github.io/crowdsec-bouncer-traefik-plugin/getting-started/providers/): the same middleware for the file, Docker labels, Kubernetes CRD and Nomad providers.
+
+## Concepts
+
+- [How it works](https://maxlerebourg.github.io/crowdsec-bouncer-traefik-plugin/concepts/how-it-works/): the components, what happens on a request, the cache, and every call the plugin makes.
+- [Operating modes](https://maxlerebourg.github.io/crowdsec-bouncer-traefik-plugin/concepts/modes/): `stream`, `live`, `none`, `alone` and `appsec`, with diagrams and their startup and failure behaviour.
+- [Remediations](https://maxlerebourg.github.io/crowdsec-bouncer-traefik-plugin/concepts/remediations/): `ban`, `captcha`, the AppSec bot detection `challenge`, and decision types the plugin does not know.
+
+## Guides
+
+- [Authenticate with the LAPI](https://maxlerebourg.github.io/crowdsec-bouncer-traefik-plugin/guides/lapi-authentication/): API keys, HTTPS, client certificates (mTLS), and AppSec over HTTPS.
+- [Behind a proxy or CDN](https://maxlerebourg.github.io/crowdsec-bouncer-traefik-plugin/guides/behind-proxy/): read the real client IP from a header set by a trusted proxy, such as Cloudflare.
+- [Trusted IPs](https://maxlerebourg.github.io/crowdsec-bouncer-traefik-plugin/guides/trusted-ips/): `clientTrustedIps`, IPs or ranges that bypass the plugin entirely.
+- [Redis cache](https://maxlerebourg.github.io/crowdsec-bouncer-traefik-plugin/guides/redis-cache/): share decisions between Traefik instances, read replicas, and behaviour when Redis is down.
+- [Captcha](https://maxlerebourg.github.io/crowdsec-bouncer-traefik-plugin/guides/captcha/): hCaptcha, reCAPTCHA, Turnstile or a custom provider for `captcha` decisions.
+- [Custom ban page](https://maxlerebourg.github.io/crowdsec-bouncer-traefik-plugin/guides/ban-page/): `banFilePath`, its template placeholders, and the status code.
+- [AppSec (WAF)](https://maxlerebourg.github.io/crowdsec-bouncer-traefik-plugin/guides/appsec/): forward requests to the CrowdSec AppSec component, failure behaviour, body limit and excluded locations.
+- [AppSec bot detection](https://maxlerebourg.github.io/crowdsec-bouncer-traefik-plugin/guides/bot-detection/): the `/crowdsec-internal` route, the body limit and Content-Security-Policy requirements of the challenge.
+- [Standalone mode](https://maxlerebourg.github.io/crowdsec-bouncer-traefik-plugin/guides/standalone/): `crowdsecMode: alone`, the community blocklist without a CrowdSec instance.
+- [Secrets from files](https://maxlerebourg.github.io/crowdsec-bouncer-traefik-plugin/guides/secrets-from-files/): the `...File` variants that keep keys out of labels and CRDs.
+- [Logs and metrics](https://maxlerebourg.github.io/crowdsec-bouncer-traefik-plugin/guides/logs-metrics/): plugin logs, the usage metrics sent to CrowdSec, and AppSec metrics.
+
+## Deployment
+
+- [Docker Compose](https://maxlerebourg.github.io/crowdsec-bouncer-traefik-plugin/deployment/docker-compose/): a complete stack with Traefik, CrowdSec and a protected service.
+- [Kubernetes](https://maxlerebourg.github.io/crowdsec-bouncer-traefik-plugin/deployment/kubernetes/): CrowdSec and Traefik with their Helm charts, and the middleware as a CRD.
+- [Kubernetes with the OCI image](https://maxlerebourg.github.io/crowdsec-bouncer-traefik-plugin/deployment/kubernetes-oci/): load the plugin from its OCI image when Traefik cannot reach the plugin catalog.
+- [Nomad](https://maxlerebourg.github.io/crowdsec-bouncer-traefik-plugin/deployment/nomad/): a single Nomad job running Traefik, CrowdSec and whoami.
+- [Binaries on a VM](https://maxlerebourg.github.io/crowdsec-bouncer-traefik-plugin/deployment/binary-vm/): Traefik and CrowdSec as systemd services, without containers.
+- [Local plugin mode](https://maxlerebourg.github.io/crowdsec-bouncer-traefik-plugin/deployment/local-mode/): load the plugin from disk instead of the catalog.
+
+## Reference
+
+- [Configuration options](https://maxlerebourg.github.io/crowdsec-bouncer-traefik-plugin/reference/configuration/): every option, grouped by topic, with its type, default and constraints.
+- [Full example](https://maxlerebourg.github.io/crowdsec-bouncer-traefik-plugin/reference/full-example/): every option in one dynamic configuration.
+- [Troubleshooting](https://maxlerebourg.github.io/crowdsec-bouncer-traefik-plugin/troubleshooting/): test with a manual decision, and what to check when the plugin does not load, blocks everything or blocks nothing.
+
+## Optional
+
+- [Examples](https://maxlerebourg.github.io/crowdsec-bouncer-traefik-plugin/examples/): the ready-to-run setups of the `examples/` directory.
+- [About](https://maxlerebourg.github.io/crowdsec-bouncer-traefik-plugin/about/): the project's history, maintainers and license.
+- [Source code](https://github.com/maxlerebourg/crowdsec-bouncer-traefik-plugin): the plugin, its tests and the documentation sources.

@@ -12,4 +12,4 @@ http:
     service-foo:
       loadBalancer:
         servers:
-        - url: http://traefik/foo:80
+        - url: http://traefik:80

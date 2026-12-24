@@ -30,7 +30,7 @@ jobs:
 
       - name: Keep only the plugin files
         run: |
-          rm -rf .git .github .assets examples tests
+          rm -rf .git .github .assets docs examples tests mkdocs.yml
           printf 'FROM scratch\nCOPY . /\n' > "$RUNNER_TEMP/Dockerfile"
 
       - uses: docker/setup-buildx-action@v4
