@@ -82,6 +82,7 @@ Diagrams and failure behaviour for each mode: [operating modes](https://maxlereb
 - [Configuration options](https://maxlerebourg.github.io/crowdsec-bouncer-traefik-plugin/reference/configuration/) and the [full example](https://maxlerebourg.github.io/crowdsec-bouncer-traefik-plugin/reference/full-example/).
 - [Examples](https://maxlerebourg.github.io/crowdsec-bouncer-traefik-plugin/examples/): ready-to-run setups from the [`examples/`](https://github.com/maxlerebourg/crowdsec-bouncer-traefik-plugin/tree/main/examples) directory.
 - [Troubleshooting](https://maxlerebourg.github.io/crowdsec-bouncer-traefik-plugin/troubleshooting/).
+- For AI assistants: [llms.txt](https://maxlerebourg.github.io/crowdsec-bouncer-traefik-plugin/llms.txt) lists every page with a summary.
 
 ## About
 
