@@ -1,16 +1,18 @@
 package crowdsec_bouncer_traefik_plugin //nolint:revive,stylecheck
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httputil"
 	"net/url"
 	"reflect"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"testing/iotest"
 	"text/template"
@@ -467,7 +469,7 @@ func TestHandleBanServeHTTPWithDifferentMethods(t *testing.T) {
 
 			rw := httptest.NewRecorder()
 			req := &http.Request{Method: tt.method}
-			bouncer.handleBanServeHTTP(rw, req, "0.0.0.0", "TEST")
+			bouncer.handleBanServeHTTP(rw, req, "0.0.0.0", "TEST", "")
 
 			// Check status code
 			if rw.Code != http.StatusForbidden {
@@ -532,7 +534,7 @@ func TestHandleBanServeHTTPContentType(t *testing.T) {
 
 			rw := httptest.NewRecorder()
 			req := &http.Request{Method: http.MethodGet}
-			bouncer.handleBanServeHTTP(rw, req, "0.0.0.0", "TEST")
+			bouncer.handleBanServeHTTP(rw, req, "0.0.0.0", "TEST", "")
 
 			if got := rw.Header().Get("Content-Type"); got != tt.banTemplateContentType {
 				t.Errorf("Expected Content-Type %q, got %q", tt.banTemplateContentType, got)
@@ -1496,17 +1498,87 @@ func TestHandleNextServeHTTPBodyReadErrorIsNotABan(t *testing.T) {
 			}
 			req := httptest.NewRequest(http.MethodPost, "http://example.com/upload", iotest.ErrReader(io.ErrUnexpectedEOF)).WithContext(ctx)
 			recorder := httptest.NewRecorder()
-			blockedBefore := atomic.LoadInt64(&blockedRequests)
+			blockedBefore := droppedTotal()
 
 			bouncer.handleNextServeHTTP(recorder, req, "192.0.2.10")
 
 			if recorder.Code != tc.wantStatus {
 				t.Errorf("expected status %d, got %d", tc.wantStatus, recorder.Code)
 			}
-			if got := atomic.LoadInt64(&blockedRequests) - blockedBefore; got != 0 {
+			if got := droppedTotal() - blockedBefore; got != 0 {
 				t.Errorf("expected no blocked request to be counted, got %d", got)
 			}
 		})
+	}
+}
+
+func droppedTotal() int64 {
+	metricsMu.Lock()
+	defer metricsMu.Unlock()
+	var total int64
+	for _, value := range droppedRequests {
+		total += value
+	}
+	return total
+}
+
+func Test_reportMetrics(t *testing.T) {
+	var body []byte
+	lapi := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
+		body, _ = io.ReadAll(req.Body)
+		rw.WriteHeader(http.StatusCreated)
+	}))
+	defer lapi.Close()
+	lapiURL, _ := url.Parse(lapi.URL)
+	bouncer := &Bouncer{
+		crowdsecScheme: "http",
+		crowdsecHost:   lapiURL.Host,
+		crowdsecPath:   "/",
+		crowdsecHeader: crowdsecLapiHeader,
+		crowdsecKey:    "test",
+		httpClient:     lapi.Client(),
+		log:            logger.New("ERROR", ""),
+	}
+
+	takeMetrics()
+	countProcessed("192.0.2.1")
+	countProcessed("2001:db8::1")
+	countDropped("lists:firehol_level1", "192.0.2.1")
+	countDropped("crowdsec", "2001:db8::1")
+	countDropped("", "192.0.2.1")
+	if err := reportMetrics(bouncer); err != nil {
+		t.Fatal(err)
+	}
+
+	var payload struct {
+		RemediationComponents []struct {
+			Metrics []struct {
+				Items []struct {
+					Name   string            `json:"name"`
+					Value  int64             `json:"value"`
+					Labels map[string]string `json:"labels"`
+				} `json:"items"`
+			} `json:"metrics"`
+		} `json:"remediation_components"` //nolint:tagliatelle
+	}
+	if err := json.Unmarshal(body, &payload); err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]int64{}
+	for _, item := range payload.RemediationComponents[0].Metrics[0].Items {
+		got[item.Name+" "+item.Labels["origin"]+" "+item.Labels["ip_type"]] = item.Value
+	}
+	want := map[string]int64{
+		"dropped lists:firehol_level1 ipv4": 1,
+		"dropped crowdsec ipv6":             1,
+		"processed  ipv4":                   1,
+		"processed  ipv6":                   1,
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("reported items = %v, want %v", got, want)
+	}
+	if dropped, processed := takeMetrics(); len(dropped) != 0 || len(processed) != 0 {
+		t.Errorf("counters not reset after the push: dropped=%v processed=%v", dropped, processed)
 	}
 }
 
@@ -1519,7 +1591,8 @@ func TestAppsecTimeoutMillisecondsSkipsSlowAppsec(t *testing.T) {
 		}
 		rw.WriteHeader(http.StatusOK)
 	}))
-	defer appsecServer.Close()
+	// Not a defer: Yaegi v0.16.3 deadlocks when a deferred call waits for a closure of the same function.
+	t.Cleanup(appsecServer.Close)
 	defer close(release)
 
 	cfg := CreateConfig()
@@ -1622,5 +1695,101 @@ func Test_appsecQuery_dropsClientAppsecHeaders(t *testing.T) {
 	}
 	if got.Get("X-Crowdsec-Appsec-Api-Key") != "appsec-key" || got.Get("X-Custom") != "kept" {
 		t.Errorf("headers = %v", got)
+	}
+}
+
+func Test_handleStreamCacheKeysByCanonicalIP(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"deleted": [], "new": [
+			{"type": "ban", "scope": "Ip", "value": "2001:DB8::7", "duration": "1h"},
+			{"type": "ban", "scope": "Ip", "value": "::ffff:192.0.2.60", "duration": "1h"},
+			{"type": "ban", "scope": "Range", "value": "198.51.100.0/24", "duration": "1h"},
+			{"type": "ban", "scope": "Ip", "value": "192.0.2.61\r\nFLUSHALL", "duration": "1h"},
+			{"type": "ban", "scope": "Ip", "value": "192.0.2.62_captcha", "duration": "1h"}
+		]}`))
+	}))
+	defer server.Close()
+	serverURL, _ := url.Parse(server.URL)
+	log := logger.New("ERROR", "")
+	cacheClient := &cache.Client{}
+	cacheClient.New(log, false, "", nil, "", "")
+	keys := []string{"2001:db8::7", "2001:DB8::7", "192.0.2.60", "::ffff:192.0.2.60", "198.51.100.0/24", "192.0.2.61\r\nFLUSHALL", "192.0.2.62_captcha"}
+	cacheClient.Delete(cacheTimeoutKey)
+	t.Cleanup(func() {
+		cacheClient.Delete(cacheTimeoutKey)
+		for _, key := range keys {
+			cacheClient.Delete(key)
+		}
+	})
+	bouncer := &Bouncer{
+		crowdsecScheme:      serverURL.Scheme,
+		crowdsecHost:        serverURL.Host,
+		crowdsecHeader:      "X-Api-Key",
+		crowdsecStreamRoute: "/v1/decisions/stream",
+		updateInterval:      60,
+		httpClient:          server.Client(),
+		captchaClient:       &captcha.Client{},
+		cacheClient:         cacheClient,
+		log:                 log,
+	}
+	if err := handleStreamCache(bouncer); err != nil {
+		t.Fatalf("handleStreamCache() error = %v", err)
+	}
+	for i, key := range keys {
+		_, err := cacheClient.Get(key)
+		if cached := err == nil; cached != (i == 0 || i == 2) {
+			t.Errorf("key %q cached = %v", key, cached)
+		}
+	}
+}
+
+// Issue #466: a backend that answers while it reads the body must get all of it, under and just over the limit.
+func TestHandleNextServeHTTPForwardsTheWholeBodyToAnEchoingBackend(t *testing.T) {
+	appsecServer := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
+		_, _ = io.Copy(io.Discard, req.Body)
+		rw.WriteHeader(http.StatusOK)
+	}))
+	defer appsecServer.Close()
+	echoServer := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
+		_, _ = io.Copy(rw, req.Body)
+	}))
+	defer echoServer.Close()
+
+	appsecURL, _ := url.Parse(appsecServer.URL)
+	echoURL, _ := url.Parse(echoServer.URL)
+	const bodyLimit = 1 << 20
+	bouncer := &Bouncer{
+		next:             httputil.NewSingleHostReverseProxy(echoURL),
+		appsecEnabled:    true,
+		appsecScheme:     appsecURL.Scheme,
+		appsecHost:       appsecURL.Host,
+		appsecPath:       "/",
+		appsecBodyLimit:  bodyLimit,
+		httpAppsecClient: appsecServer.Client(),
+		log:              logger.New("INFO", ""),
+	}
+	proxyServer := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
+		bouncer.handleNextServeHTTP(rw, req, "192.0.2.10")
+	}))
+	defer proxyServer.Close()
+
+	for _, size := range []int{bodyLimit / 2, bodyLimit, bodyLimit + 100<<10, 3 * bodyLimit} {
+		t.Run(fmt.Sprintf("%d bytes", size), func(t *testing.T) {
+			body := make([]byte, size)
+			for i := range body {
+				body[i] = byte(i % 251)
+			}
+			for i := 0; i < 5; i++ { //nolint:intrange
+				res, err := proxyServer.Client().Post(proxyServer.URL, "application/octet-stream", bytes.NewReader(body))
+				if err != nil {
+					t.Fatal(err)
+				}
+				echoed, err := io.ReadAll(res.Body)
+				_ = res.Body.Close()
+				if err != nil || !bytes.Equal(echoed, body) {
+					t.Fatalf("backend echoed %d of %d bytes (err: %v)", len(echoed), size, err)
+				}
+			}
+		})
 	}
 }

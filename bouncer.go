@@ -15,7 +15,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
-	"sync/atomic"
+	"sync"
 	"text/template"
 	"time"
 
@@ -77,7 +77,9 @@ var (
 	streamTicker            *time.Ticker
 	metricsTicker           *time.Ticker
 	lastMetricsPush         time.Time
-	blockedRequests         int64
+	metricsMu               sync.Mutex
+	droppedRequests         = map[string]int64{}
+	processedRequests       = map[string]int64{}
 )
 
 // CreateConfig creates the default plugin configuration.
@@ -118,6 +120,7 @@ type Bouncer struct {
 	remediationCustomHeader   string
 	forwardedCustomHeader     string
 	crowdsecStreamRoute       string
+	crowdsecQuery             string
 	crowdsecHeader            string
 	redisUnreachableBlock     bool
 	banTemplate               *template.Template
@@ -184,6 +187,7 @@ func New(_ context.Context, next http.Handler, config *configuration.Config, nam
 
 	var tlsConfig *tls.Config
 	crowdsecStreamRoute := ""
+	crowdsecQuery := ""
 	crowdsecHeader := ""
 	if config.CrowdsecMode == configuration.AloneMode {
 		config.CrowdsecCapiMachineID, _ = configuration.GetVariable(config, "CrowdsecCapiMachineID")
@@ -196,6 +200,7 @@ func New(_ context.Context, next http.Handler, config *configuration.Config, nam
 		crowdsecHeader = crowdsecCapiHeader
 	} else {
 		crowdsecStreamRoute = crowdsecLapiStreamRoute
+		crowdsecQuery = configuration.GetLapiDecisionQuery(config)
 		crowdsecHeader = crowdsecLapiHeader
 		tlsConfig, err = configuration.GetTLSConfigCrowdsec(config, log, false)
 		if err != nil {
@@ -255,6 +260,7 @@ func New(_ context.Context, next http.Handler, config *configuration.Config, nam
 		banTemplateContentType:    banTemplateContentType,
 		traceCustomHeader:         config.TraceHeadersCustomName,
 		crowdsecStreamRoute:       crowdsecStreamRoute,
+		crowdsecQuery:             crowdsecQuery,
 		crowdsecHeader:            crowdsecHeader,
 		log:                       log,
 		serverPoolStrategy: &ip.PoolStrategy{
@@ -365,13 +371,14 @@ func (bouncer *Bouncer) ServeHTTP(rw http.ResponseWriter, req *http.Request) {
 	remoteIP, err := ip.GetRemoteIP(req, bouncer.serverPoolStrategy, bouncer.forwardedCustomHeader)
 	if err != nil {
 		bouncer.log.Error(fmt.Sprintf("ServeHTTP:getRemoteIp ip:%s %s", remoteIP, err.Error()))
-		bouncer.handleBanServeHTTP(rw, req, remoteIP, configuration.ReasonTECH)
+		bouncer.handleBanServeHTTP(rw, req, remoteIP, configuration.ReasonTECH, "")
 		return
 	}
+	countProcessed(remoteIP)
 	isTrusted, err := bouncer.clientPoolStrategy.Checker.Contains(remoteIP)
 	if err != nil {
 		bouncer.log.Error(fmt.Sprintf("ServeHTTP:checkerContains ip:%s %s", remoteIP, err.Error()))
-		bouncer.handleBanServeHTTP(rw, req, remoteIP, configuration.ReasonTECH)
+		bouncer.handleBanServeHTTP(rw, req, remoteIP, configuration.ReasonTECH, "")
 		return
 	}
 	// if our IP is in the trusted list we bypass the next checks
@@ -399,7 +406,7 @@ func (bouncer *Bouncer) ServeHTTP(rw http.ResponseWriter, req *http.Request) {
 			}
 			if cacheErrString != cache.CacheMiss {
 				bouncer.log.Error(fmt.Sprintf("ServeHTTP:Get ip:%s %s", remoteIP, cacheErrString))
-				bouncer.handleBanServeHTTP(rw, req, remoteIP, configuration.ReasonTECH)
+				bouncer.handleBanServeHTTP(rw, req, remoteIP, configuration.ReasonTECH, "")
 				return
 			}
 		} else {
@@ -419,7 +426,7 @@ func (bouncer *Bouncer) ServeHTTP(rw http.ResponseWriter, req *http.Request) {
 			bouncer.handleNextServeHTTP(rw, req, remoteIP)
 		} else {
 			bouncer.log.Debug(fmt.Sprintf("ServeHTTP isCrowdsecStreamHealthy:false ip:%s updateFailure:%d", remoteIP, updateFailure))
-			bouncer.handleBanServeHTTP(rw, req, remoteIP, configuration.ReasonTECH)
+			bouncer.handleBanServeHTTP(rw, req, remoteIP, configuration.ReasonTECH, "")
 		}
 	} else {
 		value, err := handleNoStreamCache(bouncer, remoteIP)
@@ -464,12 +471,12 @@ type Login struct {
 }
 
 // To append Headers we need to call rw.WriteHeader after set any header.
-func (bouncer *Bouncer) handleBanServeHTTP(rw http.ResponseWriter, req *http.Request, remoteIP, reason string) {
-	bouncer.handleBanStatusServeHTTP(rw, req, remoteIP, reason, bouncer.remediationStatusCode)
+func (bouncer *Bouncer) handleBanServeHTTP(rw http.ResponseWriter, req *http.Request, remoteIP, reason, origin string) {
+	bouncer.handleBanStatusServeHTTP(rw, req, remoteIP, reason, origin, bouncer.remediationStatusCode)
 }
 
-func (bouncer *Bouncer) handleBanStatusServeHTTP(rw http.ResponseWriter, req *http.Request, remoteIP, reason string, statusCode int) {
-	atomic.AddInt64(&blockedRequests, 1)
+func (bouncer *Bouncer) handleBanStatusServeHTTP(rw http.ResponseWriter, req *http.Request, remoteIP, reason, origin string, statusCode int) {
+	countDropped(origin, remoteIP)
 
 	if bouncer.remediationCustomHeader != "" {
 		rw.Header().Set(bouncer.remediationCustomHeader, configuration.ActionBan)
@@ -500,7 +507,7 @@ func (bouncer *Bouncer) handleBanStatusServeHTTP(rw http.ResponseWriter, req *ht
 	}
 }
 
-func (bouncer *Bouncer) handleCaptchaServeHTTP(rw http.ResponseWriter, req *http.Request, remoteIP string) bool {
+func (bouncer *Bouncer) handleCaptchaServeHTTP(rw http.ResponseWriter, req *http.Request, remoteIP, origin string) bool {
 	if bouncer.captchaClient.Check(remoteIP) {
 		if bouncer.captchaClient.HasResponse(req) {
 			bouncer.captchaClient.ServeSolved(rw, req)
@@ -508,20 +515,21 @@ func (bouncer *Bouncer) handleCaptchaServeHTTP(rw http.ResponseWriter, req *http
 		}
 		return false
 	}
-	atomic.AddInt64(&blockedRequests, 1)
+	countDropped(origin, remoteIP)
 	bouncer.captchaClient.ServeHTTP(rw, req, remoteIP)
 	return true
 }
 
-func (bouncer *Bouncer) handleRemediationServeHTTP(rw http.ResponseWriter, req *http.Request, remoteIP, remediation string) {
+func (bouncer *Bouncer) handleRemediationServeHTTP(rw http.ResponseWriter, req *http.Request, remoteIP, value string) {
+	remediation, origin := cache.SplitOrigin(value)
 	bouncer.log.Debug(fmt.Sprintf("handleRemediationServeHTTP ip:%s remediation:%s", remoteIP, remediation))
 	if remediation == cache.CaptchaValue && bouncer.captchaClient.Valid && req.Method != http.MethodHead {
-		if !bouncer.handleCaptchaServeHTTP(rw, req, remoteIP) {
+		if !bouncer.handleCaptchaServeHTTP(rw, req, remoteIP, origin) {
 			bouncer.handleNextServeHTTP(rw, req, remoteIP)
 		}
 		return
 	}
-	bouncer.handleBanServeHTTP(rw, req, remoteIP, configuration.ReasonLAPI)
+	bouncer.handleBanServeHTTP(rw, req, remoteIP, configuration.ReasonLAPI, origin)
 }
 
 func (bouncer *Bouncer) handleNextServeHTTP(rw http.ResponseWriter, req *http.Request, remoteIP string) {
@@ -539,8 +547,19 @@ func (bouncer *Bouncer) handleNextServeHTTP(rw http.ResponseWriter, req *http.Re
 			http.NotFound(rw, req)
 			return
 		}
+		bouncer.enableFullDuplex(rw)
 	}
 	bouncer.next.ServeHTTP(rw, req)
+}
+
+// enableFullDuplex stops net/http from draining the HTTP/1 body appsecQuery started reading once the response starts (#466).
+func (bouncer *Bouncer) enableFullDuplex(rw http.ResponseWriter) {
+	if bouncer.appsecBodyLimit <= 0 {
+		return
+	}
+	if err := http.NewResponseController(rw).EnableFullDuplex(); err != nil {
+		bouncer.log.Debug("handleNextServeHTTP:enableFullDuplex " + err.Error())
+	}
 }
 
 func (bouncer *Bouncer) isAppsecExcluded(req *http.Request, remoteIP string) bool {
@@ -565,13 +584,13 @@ func (bouncer *Bouncer) handleAppsecDecisionServeHTTP(rw http.ResponseWriter, re
 	case remediation == "":
 		return false
 	case remediation == cache.CaptchaValue && bouncer.captchaClient.Valid && req.Method != http.MethodHead:
-		return bouncer.handleCaptchaServeHTTP(rw, req, remoteIP)
+		return bouncer.handleCaptchaServeHTTP(rw, req, remoteIP, "")
 	case decision.HTTPStatus >= http.StatusOK && decision.HTTPStatus <= 599:
 		// An AppSec ban with http_status set by SetReturnCode(), response with it.
-		bouncer.handleBanStatusServeHTTP(rw, req, remoteIP, configuration.ReasonAPPSEC, decision.HTTPStatus)
+		bouncer.handleBanStatusServeHTTP(rw, req, remoteIP, configuration.ReasonAPPSEC, "", decision.HTTPStatus)
 		return true
 	default:
-		bouncer.handleBanServeHTTP(rw, req, remoteIP, configuration.ReasonAPPSEC)
+		bouncer.handleBanServeHTTP(rw, req, remoteIP, configuration.ReasonAPPSEC, "")
 		return true
 	}
 }
@@ -579,7 +598,7 @@ func (bouncer *Bouncer) handleAppsecDecisionServeHTTP(rw http.ResponseWriter, re
 func (bouncer *Bouncer) handleAppsecErrorServeHTTP(rw http.ResponseWriter, req *http.Request, remoteIP string, err error) {
 	switch {
 	case !errors.Is(err, errAppsecGetBody):
-		bouncer.handleBanServeHTTP(rw, req, remoteIP, configuration.ReasonAPPSEC)
+		bouncer.handleBanServeHTTP(rw, req, remoteIP, configuration.ReasonAPPSEC, "")
 	case req.Context().Err() != nil:
 		rw.WriteHeader(statusClientClosedRequest)
 	default:
@@ -588,10 +607,6 @@ func (bouncer *Bouncer) handleAppsecErrorServeHTTP(rw http.ResponseWriter, req *
 }
 
 func (bouncer *Bouncer) handleAppsecResponseServeHTTP(rw http.ResponseWriter, req *http.Request, decision *AppSecResponse) {
-	if !strings.HasPrefix(req.URL.Path, appsecChallengePathPrefix) {
-		atomic.AddInt64(&blockedRequests, 1)
-	}
-
 	// The challenge's own headers, set by CrowdSec, may replace this one.
 	rw.Header().Set("Cache-Control", configuration.NoStore)
 	for name, values := range decision.UserHeaders {
@@ -655,7 +670,7 @@ func handleNoStreamCache(bouncer *Bouncer, remoteIP string) (string, error) {
 		Scheme:   bouncer.crowdsecScheme,
 		Host:     bouncer.crowdsecHost,
 		Path:     bouncer.crowdsecPath + crowdsecLapiRoute,
-		RawQuery: fmt.Sprintf("ip=%v", remoteIP),
+		RawQuery: fmt.Sprintf("ip=%v%s", remoteIP, bouncer.crowdsecQuery),
 	}
 	body, err := crowdsecQuery(bouncer, routeURL.String(), nil)
 	if err != nil {
@@ -699,6 +714,7 @@ func handleNoStreamCache(bouncer *Bouncer, remoteIP string) (string, error) {
 	if err != nil {
 		return cache.BannedValue, fmt.Errorf("handleNoStreamCache:parseDuration %w", err)
 	}
+	value = cache.WithOrigin(value, decisionOrigin(decision))
 	if isLiveMode && bouncer.defaultDecisionTimeout > 0 {
 		durationSecond := int64(duration.Seconds())
 		if bouncer.defaultDecisionTimeout < durationSecond {
@@ -785,7 +801,7 @@ func handleStreamCache(bouncer *Bouncer) error {
 		Scheme:   bouncer.crowdsecScheme,
 		Host:     bouncer.crowdsecHost,
 		Path:     bouncer.crowdsecPath + bouncer.crowdsecStreamRoute,
-		RawQuery: fmt.Sprintf("startup=%t", !isCrowdsecStreamHealthy || isCrowdsecStreamStartup),
+		RawQuery: fmt.Sprintf("startup=%t%s", !isCrowdsecStreamHealthy || isCrowdsecStreamStartup, bouncer.crowdsecQuery),
 	}
 	body, err := crowdsecQuery(bouncer, streamRouteURL.String(), nil)
 	if err != nil {
@@ -796,17 +812,28 @@ func handleStreamCache(bouncer *Bouncer) error {
 	if err != nil {
 		return fmt.Errorf("handleStreamCache:parseBody %w", err)
 	}
+	// Key decisions by canonical IP like ip.GetRemoteIP, and keep non-IP values such as Ranges out of the cache.
 	for _, decision := range stream.Deleted {
-		if bouncer.remediationValue(decision.Type) != "" {
-			bouncer.cacheClient.Delete(decision.Value)
+		key := ip.Canonical(decision.Value)
+		if key != "" && bouncer.remediationValue(decision.Type) != "" {
+			bouncer.cacheClient.Delete(key)
 		}
 	}
+	skipped := 0
 	for _, decision := range stream.New {
+		key := ip.Canonical(decision.Value)
+		if key == "" {
+			skipped++
+			continue
+		}
 		duration, err := time.ParseDuration(decision.Duration)
 		value := bouncer.remediationValue(decision.Type)
 		if err == nil && value != "" {
-			bouncer.cacheClient.Set(decision.Value, value, int64(duration.Seconds()))
+			bouncer.cacheClient.Set(key, cache.WithOrigin(value, decisionOrigin(decision)), int64(duration.Seconds()))
 		}
+	}
+	if skipped > 0 {
+		bouncer.log.Info(fmt.Sprintf("handleStreamCache:skipped %d decisions whose value is not an IP", skipped))
 	}
 	bouncer.log.Debug("handleStreamCache:updated")
 	isCrowdsecStreamStartup = false
@@ -918,9 +945,14 @@ func appsecQuery(bouncer *Bouncer, ip string, httpReq *http.Request) (*AppSecRes
 		if err != nil {
 			return nil, fmt.Errorf("%w %w", errAppsecGetBody, err)
 		}
-		// Conserve body intact after reading it for other middlewares and service.
-		// Both readers share the one buffer: neither writes to it.
-		httpReq.Body = io.NopCloser(io.MultiReader(bytes.NewReader(bodyBytes), httpReq.Body))
+		// Restore the body; both readers only read bodyBytes. Below the limit LimitReader
+		// hit EOF, so bodyBytes replaces the original Body, which net/http may close once
+		// the response starts (#466); at the limit, the tail is still in the original Body.
+		if int64(len(bodyBytes)) < bouncer.appsecBodyLimit {
+			httpReq.Body = io.NopCloser(bytes.NewReader(bodyBytes))
+		} else {
+			httpReq.Body = io.NopCloser(io.MultiReader(bytes.NewReader(bodyBytes), httpReq.Body))
+		}
 		req, _ = http.NewRequest(http.MethodPost, routeURL.String(), bytes.NewReader(bodyBytes))
 	default:
 		req, _ = http.NewRequest(http.MethodGet, routeURL.String(), nil)
@@ -1010,12 +1042,78 @@ func appsecQuery(bouncer *Bouncer, ip string, httpReq *http.Request) (*AppSecRes
 	}
 }
 
+func decisionOrigin(decision Decision) string {
+	if decision.Origin == "lists" && decision.Scenario != "" {
+		return "lists:" + decision.Scenario
+	}
+	return decision.Origin
+}
+
+func ipType(remoteIP string) string {
+	if strings.Contains(remoteIP, ":") {
+		return "ipv6"
+	}
+	return "ipv4"
+}
+
+func countDropped(origin, remoteIP string) {
+	if origin == "" {
+		return
+	}
+	metricsMu.Lock()
+	droppedRequests[origin+"|"+ipType(remoteIP)]++
+	metricsMu.Unlock()
+}
+
+func countProcessed(remoteIP string) {
+	metricsMu.Lock()
+	processedRequests[ipType(remoteIP)]++
+	metricsMu.Unlock()
+}
+
+func takeMetrics() (map[string]int64, map[string]int64) {
+	metricsMu.Lock()
+	defer metricsMu.Unlock()
+	dropped, processed := droppedRequests, processedRequests
+	droppedRequests, processedRequests = map[string]int64{}, map[string]int64{}
+	return dropped, processed
+}
+
+func restoreMetrics(dropped, processed map[string]int64) {
+	metricsMu.Lock()
+	defer metricsMu.Unlock()
+	for key, value := range dropped {
+		droppedRequests[key] += value
+	}
+	for key, value := range processed {
+		processedRequests[key] += value
+	}
+}
+
 func reportMetrics(bouncer *Bouncer) error {
 	now := time.Now()
-	currentCount := atomic.LoadInt64(&blockedRequests)
 	windowSizeSeconds := int(now.Sub(lastMetricsPush).Seconds())
+	dropped, processed := takeMetrics()
 
-	bouncer.log.Debug(fmt.Sprintf("reportMetrics: blocked_requests=%d window_size=%ds", currentCount, windowSizeSeconds))
+	items := []map[string]interface{}{}
+	for key, value := range dropped {
+		origin, ipVersion, _ := strings.Cut(key, "|")
+		items = append(items, map[string]interface{}{
+			"name":   "dropped",
+			"value":  value,
+			"unit":   "request",
+			"labels": map[string]string{"origin": origin, "ip_type": ipVersion},
+		})
+	}
+	for ipVersion, value := range processed {
+		items = append(items, map[string]interface{}{
+			"name":   "processed",
+			"value":  value,
+			"unit":   "request",
+			"labels": map[string]string{"ip_type": ipVersion},
+		})
+	}
+	bouncer.log.Debug(fmt.Sprintf("reportMetrics: items=%d window_size=%ds", len(items), windowSizeSeconds))
 
 	metrics := map[string]interface{}{
 		"remediation_components": []map[string]interface{}{
@@ -1025,16 +1123,7 @@ func reportMetrics(bouncer *Bouncer) error {
 				"name":    "traefik_plugin",
 				"metrics": []map[string]interface{}{
 					{
-						"items": []map[string]interface{}{
-							{
-								"name":  "dropped",
-								"value": currentCount,
-								"unit":  "request",
-								"labels": map[string]string{
-									"type": "traefik_plugin",
-								},
-							},
-						},
+						"items": items,
 						"meta": map[string]interface{}{
 							"window_size_seconds": windowSizeSeconds,
 							"utc_now_timestamp":   now.Unix(),
@@ -1053,6 +1142,7 @@ func reportMetrics(bouncer *Bouncer) error {
 
 	data, err := json.Marshal(metrics)
 	if err != nil {
+		restoreMetrics(dropped, processed)
 		return fmt.Errorf("reportMetrics:marshal %w", err)
 	}
 
@@ -1064,10 +1154,10 @@ func reportMetrics(bouncer *Bouncer) error {
 
 	_, err = crowdsecQuery(bouncer, metricsURL.String(), data)
 	if err != nil {
+		restoreMetrics(dropped, processed)
 		return fmt.Errorf("reportMetrics:query %w", err)
 	}
 
-	atomic.StoreInt64(&blockedRequests, 0)
 	lastMetricsPush = now
 	return nil
 }

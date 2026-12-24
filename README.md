@@ -322,7 +322,7 @@ make run
 >
 > If you define different caches for different middlewares, only the first one to be instantiated will be bound to the crowdsec stream.
 >
-> Overall, this middleware is designed in such a way that **only one instance of the plugin is _possible_.** You can have multiple crowdsec middlewares in the same cluster, the key parameters must be aligned (MetricsUpdateIntervalSeconds, CrowdsecMode, etc.). The `CrowdsecAppsec*` options are the exception: each middleware uses its own, so a router can use a middleware with `crowdsecAppsecEnabled: false` next to routers that use AppSec.
+> Overall, this middleware is designed in such a way that **only one instance of the plugin is _possible_.** You can have multiple crowdsec middlewares in the same cluster, the key parameters must be aligned (MetricsUpdateIntervalSeconds, CrowdsecMode, CrowdsecLapiOrigins, CrowdsecLapiScenarios*, etc.). The `CrowdsecAppsec*` options are the exception: each middleware uses its own, so a router can use a middleware with `crowdsecAppsecEnabled: false` next to routers that use AppSec.
 
 > [!WARNING]  
 > **Appsec maximum body limit is defaulted to 10MB** > _Be careful when you upgrade to >1.4.x_
@@ -350,6 +350,7 @@ make run
   - default: 600
   - Interval in seconds between metrics updates to Crowdsec
   - If set to zero or less, metrics collection is disabled
+  - Reports the requests processed, and the requests dropped by decision origin, like CrowdSec's own bouncers. Requests blocked by AppSec, or because the LAPI, Redis or AppSec cannot be reached, are not counted as dropped.
 - CrowdsecMode
   - string
   - default: `live`, expected values are: `none`, `live`, `stream`, `alone`, `appsec`
@@ -421,6 +422,18 @@ make run
   - string
   - default: "/"
   - Crowdsec LAPI Server available on this path. Will be appended to CrowdsecLapiHost. Need to finish with "/".
+- CrowdsecLapiOrigins
+  - []string
+  - default: []
+  - Used as a query parameter to ask the Crowdsec LAPI for its decisions.
+- CrowdsecLapiScenariosContaining
+  - []string
+  - default: []
+  - Used as a query parameter to ask the Crowdsec LAPI for its decisions.
+- CrowdsecLapiScenariosNotContaining
+  - []string
+  - default: []
+  - Used as a query parameter to ask the Crowdsec LAPI for its decisions.
 - CrowdsecLapiKey
   - string
   - default: ""
@@ -667,6 +680,11 @@ http:
           crowdsecLapiScheme: http
           crowdsecLapiHost: crowdsec:8080
           crowdsecLapiPath: "/"
+          crowdsecLapiOrigins:
+            - crowdsec
+            - cscli
+          crowdsecLapiScenariosNotContaining:
+            - crowdsecurity/http-crawl-non_statics
           crowdsecLapiTLSInsecureVerify: false
           crowdsecCapiMachineId: login
           crowdsecCapiPassword: password
@@ -998,3 +1016,5 @@ It was using traefik and forward auth middleware to verify every request.
 They had to go through a webserver which then contacts another webservice (the crowdsec LAPI) to make a decision based on the source IP.  
 We initially proposed some improvements by implementing a streaming mode and a local cache.  
 With the Traefik hackathon we decided to implement our solution directly as a Traefik plugin which could be found by everyone on [plugins.traefik.io](https://plugins.traefik.io) and be more performant.
+
+The project is maintained by both of us, see [MAINTAINERS.md](MAINTAINERS.md).
