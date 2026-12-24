@@ -23,6 +23,8 @@ Appsec feature is supported from plugin version 1.2.0 and Crowdsec 1.6.0.
 
 Appsec bot detection is supported from plugin version 1.8.0 and Crowdsec 1.8.0.
 
+With AppSec, use Traefik v3.7.13+ (or v2.11.57+): older versions do not apply `readTimeout` to HTTP/3 (GHSA-7ghq-v6jf-g56c) and forward request trailers that the plugin's body read fills in (GHSA-v67p-phpq-fc8x).
+
 The AppSec Component offers:
 
 - Low-effort virtual patching capabilities.
@@ -318,7 +320,7 @@ make run
 >
 > If you define different caches for different middlewares, only the first one to be instantiated will be bound to the crowdsec stream.
 >
-> Overall, this middleware is designed in such a way that **only one instance of the plugin is _possible_.** You can have multiple crowdsec middlewares in the same cluster, the key parameters must be aligned (MetricsUpdateIntervalSeconds, CrowdsecMode, etc.). The `CrowdsecAppsec*` options are the exception: each middleware uses its own, so a router can use a middleware with `crowdsecAppsecEnabled: false` next to routers that use AppSec.
+> Overall, this middleware is designed in such a way that **only one instance of the plugin is _possible_.** You can have multiple crowdsec middlewares in the same cluster, the key parameters must be aligned (MetricsUpdateIntervalSeconds, CrowdsecMode, CrowdsecLapiOrigins, CrowdsecLapiScenarios*, etc.). The `CrowdsecAppsec*` options are the exception: each middleware uses its own, so a router can use a middleware with `crowdsecAppsecEnabled: false` next to routers that use AppSec.
 
 > [!WARNING]  
 > **Appsec maximum body limit is defaulted to 10MB** > _Be careful when you upgrade to >1.4.x_
@@ -386,10 +388,19 @@ make run
   - int64
   - default: 10485760 (= 10MB)
   - Transmit only the first number of bytes to Crowdsec Appsec Server. If the body cannot be read while it is buffered (typically the client aborted the upload), the request is answered with `499` when the client is gone or `400` otherwise, and is neither banned nor counted as a blocked request.
+- CrowdsecAppsecTimeoutMilliseconds
+  - int64
+  - default: 0 (= use `HTTPTimeoutSeconds`)
+  - Timeout in milliseconds for the whole Appsec call (connecting, sending the body, and waiting while Appsec queues and evaluates the request), independent from `HTTPTimeoutSeconds` which keeps governing the LAPI. A request that exceeds it counts as unreachable: it is blocked with the default `crowdsecAppsecUnreachableBlock: true`, and let through uninspected with `false`. Size it for Appsec under load, not for its usual few milliseconds: with Appsec's default single routine, a few concurrent uploads near `crowdsecAppsecBodyLimit` delay every other request by hundreds of milliseconds.
 - CrowdsecAppsecUnreadableBodyBlock
   - bool
   - default: true
-  - Behaviour when the request body cannot be buffered for inspection (HTTP/2 or HTTP/3 request without a `Content-Length`, typically a bidirectional gRPC stream). When `false` the request is forwarded to the Appsec Server with headers only (the body is left to stream through untouched). When `true` the request is blocked outright. The lua bouncer differs: since crowdsecurity/lua-cs-bouncer#163 it reads such bodies, only treats gRPC bodies as unreadable, and its `APPSEC_DROP_UNREADABLE_BODY` defaults to `false`.
+  - Behaviour when the request body cannot be buffered for inspection: an HTTP/2 or HTTP/3 `POST`, `PUT`, or `PATCH` request without a `Content-Length` whose `Content-Type` is gRPC or a Connect stream (`application/grpc`, `application/grpc+*`, `application/connect+*`). When `true` the request is blocked outright. When `false` it is forwarded to the Appsec Server with headers only (the body is left to stream through untouched). The `Content-Type` is set by the client, so with `false` any client can skip body inspection this way. Prefer keeping `true` and listing your gRPC services in `CrowdsecAppsecExcludedLocations`, bound to their host.
+  - Other HTTP/2 and HTTP/3 `POST`, `PUT`, and `PATCH` bodies without a `Content-Length` (including `application/grpc-web*`) are read up to `CrowdsecAppsecBodyLimit` and inspected like any other body.
+  - Not supported:
+    - gRPC, unary calls included: blocked with the default `true`. Set this option to `false`, or add the service to `CrowdsecAppsecExcludedLocations`.
+    - Any other long-lived request stream: the plugin waits for a body that never ends, and the request fails after Traefik's `readTimeout` (60 seconds by default), whatever this option. Add its location to `CrowdsecAppsecExcludedLocations`.
+  - The lua bouncer handles gRPC the same way since crowdsecurity/lua-cs-bouncer#163, but its `APPSEC_DROP_UNREADABLE_BODY` defaults to `false`.
 - CrowdsecAppsecExcludedLocations
   - []string
   - default: []
@@ -409,6 +420,18 @@ make run
   - string
   - default: "/"
   - Crowdsec LAPI Server available on this path. Will be appended to CrowdsecLapiHost. Need to finish with "/".
+- CrowdsecLapiOrigins
+  - []string
+  - default: []
+  - Used as a query parameter to ask the Crowdsec LAPI for its decisions.
+- CrowdsecLapiScenariosContaining
+  - []string
+  - default: []
+  - Used as a query parameter to ask the Crowdsec LAPI for its decisions.
+- CrowdsecLapiScenariosNotContaining
+  - []string
+  - default: []
+  - Used as a query parameter to ask the Crowdsec LAPI for its decisions.
 - CrowdsecLapiKey
   - string
   - default: ""
@@ -475,7 +498,7 @@ make run
 - HTTPTimeoutSeconds
   - int64
   - default: 10
-  - Default timeout in seconds for contacting Crowdsec LAPI
+  - Default timeout in seconds for contacting Crowdsec LAPI (and Crowdsec Appsec Server unless `CrowdsecAppsecTimeoutMilliseconds` is set)
 - UpdateIntervalSeconds
   - int64
   - default: 60
@@ -500,6 +523,13 @@ make run
   - default: 403
   - HTTP status code for banned user (not captcha)
   - AppSec bans are answered with the `http_status` of the AppSec response instead, which is 403 unless `user_blocked_http_code` or [SetReturnCode()](https://docs.crowdsec.net/docs/appsec/hooks/#on_match) changes it
+- RemediationFallback
+  - string
+  - default: `ban`, expected values are: `ban`, `captcha`, `ignore`
+  - Remediation applied for a LAPI decision whose type is neither `ban` nor `captcha`, such as a custom type set by a CrowdSec profile, and for an AppSec action other than `allow`, `ban`, `captcha` and `challenge`, such as one set by `SetRemediation()` in an AppSec hook.
+  - A `captcha` decision or AppSec action is handled the same way when `CaptchaProvider` is not set.
+  - `ignore` skips such decisions: they do not block the IP, and in `stream` mode their deletion does not clear another decision on the same IP. `captcha` bans instead when `CaptchaProvider` is not set.
+  - In `live` and `none` mode, when an IP has several decisions, a ban wins over a captcha after this fallback is applied. In `stream` mode the cache keeps one remediation per IP, so the last decision received wins.
 - CrowdsecCapiMachineId
   - string
   - Used only in `alone` mode, login for Crowdsec CAPI
@@ -629,6 +659,7 @@ http:
           streamStartupBlock: true
           defaultDecisionSeconds: 60
           remediationStatusCode: 403
+          remediationFallback: ban
           httpTimeoutSeconds: 10
           crowdsecMode: live
           crowdsecAppsecEnabled: false
@@ -637,6 +668,7 @@ http:
           crowdsecAppsecPath: "/"
           crowdsecAppsecFailureBlock: true
           crowdsecAppsecUnreachableBlock: true
+          crowdsecAppsecTimeoutMilliseconds: 0
           crowdsecAppsecBodyLimit: 10485760
           crowdsecAppsecUnreadableBodyBlock: false
           crowdsecAppsecExcludedLocations:
@@ -646,6 +678,11 @@ http:
           crowdsecLapiScheme: http
           crowdsecLapiHost: crowdsec:8080
           crowdsecLapiPath: "/"
+          crowdsecLapiOrigins:
+            - crowdsec
+            - cscli
+          crowdsecLapiScenariosNotContaining:
+            - crowdsecurity/http-crawl-non_statics
           crowdsecLapiTLSInsecureVerify: false
           crowdsecCapiMachineId: login
           crowdsecCapiPassword: password
@@ -918,6 +955,8 @@ docker exec crowdsec cscli decisions remove --ip 10.0.0.10 -t captcha
 
 #### 13. Using Crowdsec and Traefik in Nomad [examples/nomad/README.md](https://github.com/maxlerebourg/crowdsec-bouncer-traefik-plugin/blob/main/examples/nomad/README.md)
 
+#### 14. Using Traefik in an air-gapped or proxied Kubernetes cluster, with the plugin as an OCI image [examples/kubernetes-oci/README.md](https://github.com/maxlerebourg/crowdsec-bouncer-traefik-plugin/blob/main/examples/kubernetes-oci/README.md)
+
 ### Local Mode
 
 Traefik also offers a developer mode that can be used for temporary testing of plugins not hosted on GitHub.
@@ -955,6 +994,16 @@ Equivalent to
 make run_local
 ```
 
+Each release is also published as an image, `ghcr.io/maxlerebourg/crowdsec-bouncer-traefik-plugin:<version>`, that only holds the source of the plugin. Mounted at `plugins-local/src/github.com/maxlerebourg/crowdsec-bouncer-traefik-plugin`, it lets Traefik load the plugin in local mode without downloading it from the catalog. The [kubernetes-oci example](https://github.com/maxlerebourg/crowdsec-bouncer-traefik-plugin/blob/main/examples/kubernetes-oci/README.md) mounts it as an image volume, for air-gapped and proxied clusters.
+
+The release workflow signs the image with keyless [cosign](https://docs.sigstore.dev/cosign/). To verify it:
+
+```bash
+cosign verify ghcr.io/maxlerebourg/crowdsec-bouncer-traefik-plugin:v1.8.3 \
+  --certificate-identity-regexp '^https://github\.com/maxlerebourg/crowdsec-bouncer-traefik-plugin/\.github/workflows/release-image\.yml@refs/heads/main$' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+```
+
 ### About
 
 [mathieuHa](https://github.com/mathieuHa) and [I](https://github.com/maxlerebourg) have been using Traefik since 2020 at [Primadviz](https://primadviz.com).
@@ -965,3 +1014,5 @@ It was using traefik and forward auth middleware to verify every request.
 They had to go through a webserver which then contacts another webservice (the crowdsec LAPI) to make a decision based on the source IP.  
 We initially proposed some improvements by implementing a streaming mode and a local cache.  
 With the Traefik hackathon we decided to implement our solution directly as a Traefik plugin which could be found by everyone on [plugins.traefik.io](https://plugins.traefik.io) and be more performant.
+
+The project is maintained by both of us, see [MAINTAINERS.md](MAINTAINERS.md).

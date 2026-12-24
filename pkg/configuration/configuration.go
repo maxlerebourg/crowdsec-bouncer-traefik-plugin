@@ -15,6 +15,7 @@ import (
 	"regexp"
 	"strings"
 	"text/template"
+	"time"
 
 	ip "github.com/maxlerebourg/crowdsec-bouncer-traefik-plugin/pkg/ip"
 	location "github.com/maxlerebourg/crowdsec-bouncer-traefik-plugin/pkg/location"
@@ -40,7 +41,15 @@ const (
 	RecaptchaProvider = "recaptcha"
 	TurnstileProvider = "turnstile"
 	CustomProvider    = "custom"
+	ActionAllow       = "allow"
+	ActionBan         = "ban"
+	ActionCaptcha     = "captcha"
+	ActionChallenge   = "challenge"
+	ActionIgnore      = "ignore"
 )
+
+// NoStore is the Cache-Control of the plugin's pages, which depend on the client and must not be shared.
+const NoStore = "no-store, private"
 
 // Config the plugin configuration.
 type Config struct {
@@ -67,9 +76,13 @@ type Config struct {
 	CrowdsecAppsecUnreadableBodyBlock          bool     `json:"crowdsecAppsecUnreadableBodyBlock,omitempty"`
 	CrowdsecAppsecExcludedLocations            []string `json:"crowdsecAppsecExcludedLocations,omitempty"`
 	CrowdsecAppsecBodyLimit                    int64    `json:"crowdsecAppsecBodyLimit,omitempty"`
+	CrowdsecAppsecTimeoutMilliseconds          int64    `json:"crowdsecAppsecTimeoutMilliseconds,omitempty"`
 	CrowdsecLapiScheme                         string   `json:"crowdsecLapiScheme,omitempty"`
 	CrowdsecLapiHost                           string   `json:"crowdsecLapiHost,omitempty"`
 	CrowdsecLapiPath                           string   `json:"crowdsecLapiPath,omitempty"`
+	CrowdsecLapiOrigins                        []string `json:"crowdsecLapiOrigins,omitempty"`
+	CrowdsecLapiScenariosContaining            []string `json:"crowdsecLapiScenariosContaining,omitempty"`
+	CrowdsecLapiScenariosNotContaining         []string `json:"crowdsecLapiScenariosNotContaining,omitempty"`
 	CrowdsecLapiKey                            string   `json:"crowdsecLapiKey,omitempty"`
 	CrowdsecLapiKeyFile                        string   `json:"crowdsecLapiKeyFile,omitempty"`
 	CrowdsecLapiTLSInsecureVerify              bool     `json:"crowdsecLapiTlsInsecureVerify,omitempty"`
@@ -90,6 +103,7 @@ type Config struct {
 	StreamStartupBlock                         bool     `json:"streamStartupBlock,omitempty"`
 	DefaultDecisionSeconds                     int64    `json:"defaultDecisionSeconds,omitempty"`
 	RemediationStatusCode                      int      `json:"remediationStatusCode,omitempty"`
+	RemediationFallback                        string   `json:"remediationFallback,omitempty"`
 	HTTPTimeoutSeconds                         int64    `json:"httpTimeoutSeconds,omitempty"`
 	TraceHeadersCustomName                     string   `json:"traceHeadersCustomName,omitempty"`
 	RemediationHeadersCustomName               string   `json:"remediationHeadersCustomName,omitempty"`
@@ -128,59 +142,107 @@ func contains(source []string, target string) bool {
 	return false
 }
 
+// GetAppsecTimeout returns the timeout of the requests sent to the Appsec server:
+// CrowdsecAppsecTimeoutMilliseconds when set, HTTPTimeoutSeconds otherwise.
+func GetAppsecTimeout(config *Config) time.Duration {
+	if config.CrowdsecAppsecTimeoutMilliseconds > 0 {
+		return time.Duration(config.CrowdsecAppsecTimeoutMilliseconds) * time.Millisecond
+	}
+	return time.Duration(config.HTTPTimeoutSeconds) * time.Second
+}
+
 // New creates the default plugin configuration.
 func New() *Config {
 	return &Config{
-		Enabled:                           false,
-		LogLevel:                          LogINFO,
-		LogFormat:                         "common",
-		LogFilePath:                       "",
-		CrowdsecMode:                      LiveMode,
-		CrowdsecAppsecEnabled:             false,
-		CrowdsecAppsecFailureBlock:        true,
-		CrowdsecAppsecUnreachableBlock:    true,
-		CrowdsecAppsecUnreadableBodyBlock: true,
-		CrowdsecAppsecExcludedLocations:   []string{},
-		CrowdsecAppsecBodyLimit:           10485760,
-		CrowdsecAppsecScheme:              "",
-		CrowdsecAppsecHost:                "crowdsec:7422",
-		CrowdsecAppsecPath:                "/",
-		CrowdsecAppsecKey:                 "",
-		CrowdsecAppsecTLSInsecureVerify:   false,
-		CrowdsecLapiScheme:                HTTP,
-		CrowdsecLapiHost:                  "crowdsec:8080",
-		CrowdsecLapiPath:                  "/",
-		CrowdsecLapiKey:                   "",
-		CrowdsecLapiTLSInsecureVerify:     false,
-		UpdateIntervalSeconds:             60,
-		MetricsUpdateIntervalSeconds:      600,
-		UpdateMaxFailure:                  0,
-		StreamStartupBlock:                true,
-		DefaultDecisionSeconds:            60,
-		RemediationStatusCode:             http.StatusForbidden,
-		HTTPTimeoutSeconds:                10,
-		CaptchaProvider:                   "",
-		CaptchaCustomJsURL:                "",
-		CaptchaCustomValidateURL:          "",
-		CaptchaCustomKey:                  "",
-		CaptchaCustomResponse:             "",
-		CaptchaSiteKey:                    "",
-		CaptchaSecretKey:                  "",
-		CaptchaGracePeriodSeconds:         1800,
-		CaptchaFilePath:                   "/captcha.html",
-		BanFilePath:                       "",
-		TraceHeadersCustomName:            "",
-		RemediationHeadersCustomName:      "",
-		ForwardedHeadersCustomName:        "X-Forwarded-For",
-		ForwardedHeadersTrustedIPs:        []string{},
-		ClientTrustedIPs:                  []string{},
-		RedisCacheEnabled:                 false,
-		RedisCacheHost:                    "redis:6379",
-		RedisCacheReadHosts:               []string{},
-		RedisCachePassword:                "",
-		RedisCacheDatabase:                "",
-		RedisCacheUnreachableBlock:        true,
+		Enabled:                            false,
+		LogLevel:                           LogINFO,
+		LogFormat:                          "common",
+		LogFilePath:                        "",
+		CrowdsecMode:                       LiveMode,
+		CrowdsecAppsecEnabled:              false,
+		CrowdsecAppsecFailureBlock:         true,
+		CrowdsecAppsecUnreachableBlock:     true,
+		CrowdsecAppsecUnreadableBodyBlock:  true,
+		CrowdsecAppsecExcludedLocations:    []string{},
+		CrowdsecAppsecBodyLimit:            10485760,
+		CrowdsecAppsecTimeoutMilliseconds:  0,
+		CrowdsecAppsecScheme:               "",
+		CrowdsecAppsecHost:                 "crowdsec:7422",
+		CrowdsecAppsecPath:                 "/",
+		CrowdsecAppsecKey:                  "",
+		CrowdsecAppsecTLSInsecureVerify:    false,
+		CrowdsecLapiScheme:                 HTTP,
+		CrowdsecLapiHost:                   "crowdsec:8080",
+		CrowdsecLapiPath:                   "/",
+		CrowdsecLapiOrigins:                []string{},
+		CrowdsecLapiScenariosContaining:    []string{},
+		CrowdsecLapiScenariosNotContaining: []string{},
+		CrowdsecLapiKey:                    "",
+		CrowdsecLapiTLSInsecureVerify:      false,
+		UpdateIntervalSeconds:              60,
+		MetricsUpdateIntervalSeconds:       600,
+		UpdateMaxFailure:                   0,
+		StreamStartupBlock:                 true,
+		DefaultDecisionSeconds:             60,
+		RemediationStatusCode:              http.StatusForbidden,
+		RemediationFallback:                ActionBan,
+		HTTPTimeoutSeconds:                 10,
+		CaptchaProvider:                    "",
+		CaptchaCustomJsURL:                 "",
+		CaptchaCustomValidateURL:           "",
+		CaptchaCustomKey:                   "",
+		CaptchaCustomResponse:              "",
+		CaptchaSiteKey:                     "",
+		CaptchaSecretKey:                   "",
+		CaptchaGracePeriodSeconds:          1800,
+		CaptchaFilePath:                    "/captcha.html",
+		BanFilePath:                        "",
+		TraceHeadersCustomName:             "",
+		RemediationHeadersCustomName:       "",
+		ForwardedHeadersCustomName:         "X-Forwarded-For",
+		ForwardedHeadersTrustedIPs:         []string{},
+		ClientTrustedIPs:                   []string{},
+		RedisCacheEnabled:                  false,
+		RedisCacheHost:                     "redis:6379",
+		RedisCacheReadHosts:                []string{},
+		RedisCachePassword:                 "",
+		RedisCacheDatabase:                 "",
+		RedisCacheUnreachableBlock:         true,
 	}
+}
+
+// GetLapiDecisionQuery builds once the query suffix that filters the LAPI decisions by origin and scenario.
+func GetLapiDecisionQuery(config *Config) string {
+	if config.CrowdsecMode == AloneMode {
+		return ""
+	}
+	query := url.Values{}
+	for key, entries := range map[string][]string{
+		"origins":                  config.CrowdsecLapiOrigins,
+		"scenarios_containing":     config.CrowdsecLapiScenariosContaining,
+		"scenarios_not_containing": config.CrowdsecLapiScenariosNotContaining,
+	} {
+		if words := cleanWords(entries); len(words) > 0 {
+			query.Set(key, strings.Join(words, ","))
+		}
+	}
+	if len(query) == 0 {
+		return ""
+	}
+	return "&" + query.Encode()
+}
+
+// cleanWords drops blank words: LAPI matches an empty word against every scenario.
+func cleanWords(entries []string) []string {
+	words := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		for _, word := range strings.Split(entry, ",") {
+			if word = strings.TrimSpace(word); word != "" {
+				words = append(words, word)
+			}
+		}
+	}
+	return words
 }
 
 // GetVariable get variable from file and after in the variables gave by user.
@@ -253,7 +315,7 @@ func GetTemplate(path string) (*template.Template, string, error) {
 
 // ValidateParams validate all the param gave by user.
 //
-//nolint:gocyclo,gocognit,nestif
+//nolint:gocyclo,gocognit
 func ValidateParams(config *Config, log *slog.Logger) error {
 	if err := validateParamsRequired(config); err != nil {
 		return err
@@ -271,6 +333,24 @@ func ValidateParams(config *Config, log *slog.Logger) error {
 		return err
 	}
 
+	// The captcha and ban pages are served in every mode, alone included.
+	if config.CaptchaProvider != "" {
+		if _, err := GetVariable(config, "CaptchaSiteKey"); err != nil {
+			return err
+		}
+		if _, err := GetVariable(config, "CaptchaSecretKey"); err != nil {
+			return err
+		}
+		if _, _, err := GetTemplate(config.CaptchaFilePath); err != nil {
+			return fmt.Errorf("CaptchaFilePath: %w", err)
+		}
+	}
+	if config.BanFilePath != "" {
+		if _, _, err := GetTemplate(config.BanFilePath); err != nil {
+			return fmt.Errorf("BanFilePath: %w", err)
+		}
+	}
+
 	if config.CrowdsecMode == AloneMode {
 		if _, err := GetVariable(config, "CrowdsecCapiMachineID"); err != nil {
 			return err
@@ -279,25 +359,6 @@ func ValidateParams(config *Config, log *slog.Logger) error {
 			return err
 		}
 		return nil
-	}
-
-	if config.CaptchaProvider != "" {
-		if _, err := GetVariable(config, "CaptchaSiteKey"); err != nil {
-			return err
-		}
-		if _, err := GetVariable(config, "CaptchaSecretKey"); err != nil {
-			return err
-		}
-		if config.CaptchaFilePath != "" {
-			if _, _, err := GetTemplate(config.CaptchaFilePath); err != nil {
-				return err
-			}
-		}
-	}
-	if config.BanFilePath != "" {
-		if _, _, err := GetTemplate(config.BanFilePath); err != nil {
-			return err
-		}
 	}
 
 	if err := validateURL("CrowdsecLapi", config.CrowdsecLapiScheme, config.CrowdsecLapiHost, config.CrowdsecLapiPath); err != nil {
@@ -458,8 +519,9 @@ func validateParamsRequired(config *Config) error {
 		}
 	}
 	requiredInt0 := map[string]int64{
-		"CrowdsecAppsecBodyLimit":      config.CrowdsecAppsecBodyLimit,
-		"MetricsUpdateIntervalSeconds": config.MetricsUpdateIntervalSeconds,
+		"CrowdsecAppsecBodyLimit":           config.CrowdsecAppsecBodyLimit,
+		"CrowdsecAppsecTimeoutMilliseconds": config.CrowdsecAppsecTimeoutMilliseconds,
+		"MetricsUpdateIntervalSeconds":      config.MetricsUpdateIntervalSeconds,
 	}
 	for key, val := range requiredInt0 {
 		if val < 0 {
@@ -485,6 +547,9 @@ func validateParamsRequired(config *Config) error {
 	}
 	if config.RemediationStatusCode < 100 || config.RemediationStatusCode >= 600 {
 		return errors.New("RemediationStatusCode: cannot be less than 100 and more than 600")
+	}
+	if !contains([]string{"", ActionBan, ActionCaptcha, ActionIgnore}, config.RemediationFallback) {
+		return errors.New("RemediationFallback: must be one of 'ban', 'captcha' or 'ignore'")
 	}
 
 	if !contains([]string{NoneMode, LiveMode, StreamMode, AloneMode, AppsecMode}, config.CrowdsecMode) {

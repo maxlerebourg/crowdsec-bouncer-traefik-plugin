@@ -9,6 +9,15 @@ import (
 	"net"
 	"net/http"
 	"strings"
+	"sync"
+)
+
+const maxCheckers = 16
+
+//nolint:gochecknoglobals
+var (
+	checkersMu sync.Mutex
+	checkers   = map[string]*Checker{}
 )
 
 // CHECKER
@@ -19,8 +28,31 @@ type Checker struct {
 	authorizedIPsNet []*net.IPNet
 }
 
-// NewChecker builds a new Checker given a list of CIDR-Strings to trusted IPs.
+// NewChecker returns the Checker of a list of CIDR-Strings to trusted IPs, shared between calls with the same list.
 func NewChecker(log *slog.Logger, trustedIPs []string) (*Checker, error) {
+	key := strings.Join(trustedIPs, ",")
+	if strings.Count(key, ",") != len(trustedIPs)-1 {
+		return newChecker(log, trustedIPs)
+	}
+
+	checkersMu.Lock()
+	defer checkersMu.Unlock()
+	if checker, ok := checkers[key]; ok {
+		return checker, nil
+	}
+
+	checker, err := newChecker(log, trustedIPs)
+	if err != nil {
+		return nil, err
+	}
+	if len(checkers) >= maxCheckers {
+		checkers = map[string]*Checker{}
+	}
+	checkers[key] = checker
+	return checker, nil
+}
+
+func newChecker(log *slog.Logger, trustedIPs []string) (*Checker, error) {
 	checker := &Checker{}
 
 	for _, ipMaskRaw := range trustedIPs {
@@ -33,7 +65,7 @@ func NewChecker(log *slog.Logger, trustedIPs []string) (*Checker, error) {
 
 		_, ipAddr, err := net.ParseCIDR(ipMask)
 		if err != nil {
-			return nil, fmt.Errorf("parsing CIDR trusted IPs %s: %w", ipAddr, err)
+			return nil, fmt.Errorf("parsing CIDR trusted IPs: %w", err)
 		}
 		checker.authorizedIPsNet = append(checker.authorizedIPsNet, ipAddr)
 		log.Debug(fmt.Sprintf("IP network %v is trusted", ipAddr))
@@ -126,7 +158,7 @@ func (s *PoolStrategy) trustsPeer(peerIP string) bool {
 	return trusted
 }
 
-// GetRemoteIP returns the first IP of the custom header that is not in the pool when the peer is trusted, or the peer IP otherwise.
+// GetRemoteIP returns the first IP of the custom header that is not in the pool when the peer is trusted, or the peer IP otherwise, in canonical form so that it matches the cache keys.
 func GetRemoteIP(req *http.Request, strategy *PoolStrategy, customHeader string) (string, error) {
 	peerIP, _, err := net.SplitHostPort(req.RemoteAddr)
 	if err != nil {
@@ -134,12 +166,28 @@ func GetRemoteIP(req *http.Request, strategy *PoolStrategy, customHeader string)
 	}
 	peerIP = removeIPv6Zone(peerIP)
 	if !strategy.trustsPeer(peerIP) {
-		return peerIP, nil
+		return canonicalOrRaw(peerIP), nil
 	}
 	if remoteIP := strategy.getIP(req, customHeader); len(remoteIP) != 0 {
-		return remoteIP, nil
+		return canonicalOrRaw(remoteIP), nil
 	}
-	return peerIP, nil
+	return canonicalOrRaw(peerIP), nil
+}
+
+// Canonical returns the canonical text of an IP address, with IPv4-mapped addresses unmapped, or "" when addr is not an IP.
+func Canonical(addr string) string {
+	parsed := net.ParseIP(addr)
+	if parsed == nil {
+		return ""
+	}
+	return parsed.String()
+}
+
+func canonicalOrRaw(addr string) string {
+	if canonical := Canonical(addr); canonical != "" {
+		return canonical
+	}
+	return addr
 }
 
 func removeIPv6Zone(addr string) string {

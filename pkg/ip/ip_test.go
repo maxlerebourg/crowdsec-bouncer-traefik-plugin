@@ -45,6 +45,11 @@ func Test_GetRemoteIP(t *testing.T) {
 		{name: "Strip the zone from a link-local peer", checker: proxies, remoteAddr: "[fe80::1%eth0]:4444", want: "fe80::1"},
 		{name: "Strip the zone from a link-local header entry", checker: proxies, remoteAddr: "10.0.0.5:4444", header: "fe80::2%eth0", want: "fe80::2"},
 		{name: "Read the header from a trusted link-local peer", checker: linkLocal, remoteAddr: "[fe80::1%eth0]:4444", header: "203.0.113.10", want: "203.0.113.10"},
+		{name: "Unmap an IPv4-mapped header entry", checker: proxies, remoteAddr: "10.0.0.5:4444", header: "::ffff:203.0.113.10", want: "203.0.113.10"},
+		{name: "Lower-case an IPv6 header entry", checker: proxies, remoteAddr: "10.0.0.5:4444", header: "2001:DB8::7", want: "2001:db8::7"},
+		{name: "Compress an IPv6 header entry", checker: proxies, remoteAddr: "10.0.0.5:4444", header: "2001:db8:0:0:0:0:0:7", want: "2001:db8::7"},
+		{name: "Unmap an IPv4-mapped peer", checker: proxies, remoteAddr: "[::ffff:198.51.100.7]:4444", header: "203.0.113.10", want: "198.51.100.7"},
+		{name: "Keep a header entry that is not an IP", checker: proxies, remoteAddr: "10.0.0.5:4444", header: "unknown", want: "unknown"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

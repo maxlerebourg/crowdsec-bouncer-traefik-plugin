@@ -1,12 +1,14 @@
 package crowdsec_bouncer_traefik_plugin //nolint:revive,stylecheck
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httputil"
 	"net/url"
 	"reflect"
 	"strings"
@@ -17,6 +19,7 @@ import (
 	"time"
 
 	cache "github.com/maxlerebourg/crowdsec-bouncer-traefik-plugin/pkg/cache"
+	captcha "github.com/maxlerebourg/crowdsec-bouncer-traefik-plugin/pkg/captcha"
 	configuration "github.com/maxlerebourg/crowdsec-bouncer-traefik-plugin/pkg/configuration"
 	ip "github.com/maxlerebourg/crowdsec-bouncer-traefik-plugin/pkg/ip"
 	logger "github.com/maxlerebourg/crowdsec-bouncer-traefik-plugin/pkg/logger"
@@ -211,6 +214,7 @@ func Test_handleStreamCache(t *testing.T) {
 		crowdsecStreamRoute: "/v1/decisions/stream",
 		updateInterval:      60,
 		httpClient:          server.Client(),
+		captchaClient:       &captcha.Client{},
 		cacheClient:         cacheClient,
 		log:                 log,
 	}
@@ -220,6 +224,97 @@ func Test_handleStreamCache(t *testing.T) {
 	}
 	if got, err := cacheClient.Get("192.0.2.10"); err != nil || got != cache.BannedValue {
 		t.Errorf("expected the replacing ban to be cached, got %q, %v", got, err)
+	}
+}
+
+func Test_remediationFallback(t *testing.T) {
+	throttle := `{"type": "throttle", "scope": "Ip", "value": "192.0.2.20", "duration": "1h"}`
+	captchaDecision := `{"type": "captcha", "scope": "Ip", "value": "192.0.2.20", "duration": "1h"}`
+	log := logger.New("ERROR", "")
+	validCaptcha := &captcha.Client{}
+	if err := validCaptcha.New(log, nil, &http.Client{}, configuration.HcaptchaProvider, "", "", "", "", "site", "secret", "", "captcha.html", 60); err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		name      string
+		fallback  string
+		noCaptcha bool
+		decisions string
+		want      string
+	}{
+		{"an unknown type is a ban by default", "", false, "[" + throttle + "]", cache.BannedValue},
+		{"an unknown type follows the captcha fallback", configuration.ActionCaptcha, false, "[" + throttle + "]", cache.CaptchaValue},
+		{"an unknown type is ignored", configuration.ActionIgnore, false, "[" + throttle + "]", cache.NoBannedValue},
+		{"a ban wins over an unknown type turned into a captcha", configuration.ActionCaptcha, false, "[" + throttle + `, {"type": "ban", "duration": "1h"}]`, cache.BannedValue},
+		{"an ignored type leaves the captcha", configuration.ActionIgnore, false, `[{"type": "captcha", "duration": "1h"}, ` + throttle + "]", cache.CaptchaValue},
+		{"a captcha without provider is a ban by default", "", true, "[" + captchaDecision + "]", cache.BannedValue},
+		{"a captcha without provider is ignored", configuration.ActionIgnore, true, "[" + captchaDecision + "]", cache.NoBannedValue},
+		{"the captcha fallback without provider is a ban", configuration.ActionCaptcha, true, "[" + throttle + "]", cache.BannedValue},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = w.Write([]byte(tt.decisions))
+			}))
+			defer server.Close()
+			serverURL, _ := url.Parse(server.URL)
+			bouncer := &Bouncer{
+				crowdsecScheme:      serverURL.Scheme,
+				crowdsecHost:        serverURL.Host,
+				crowdsecPath:        "/",
+				crowdsecHeader:      "X-Api-Key",
+				crowdsecMode:        configuration.NoneMode,
+				remediationFallback: tt.fallback,
+				httpClient:          server.Client(),
+				log:                 logger.New("ERROR", ""),
+			}
+			bouncer.captchaClient = validCaptcha
+			if tt.noCaptcha {
+				bouncer.captchaClient = &captcha.Client{}
+			}
+			if got, _ := handleNoStreamCache(bouncer, "192.0.2.20"); got != tt.want {
+				t.Errorf("handleNoStreamCache() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+
+	for _, tt := range []struct {
+		fallback string
+		want     string
+	}{
+		{configuration.ActionIgnore, cache.BannedValue},
+		{configuration.ActionBan, ""},
+	} {
+		t.Run("stream deletion of an unknown type with fallback "+tt.fallback, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = w.Write([]byte(`{"deleted": [` + throttle + `], "new": []}`))
+			}))
+			defer server.Close()
+			serverURL, _ := url.Parse(server.URL)
+			cacheClient := &cache.Client{}
+			cacheClient.New(log, false, "", nil, "", "")
+			cacheClient.Delete(cacheTimeoutKey)
+			cacheClient.Set("192.0.2.20", cache.BannedValue, 3600)
+			bouncer := &Bouncer{
+				crowdsecScheme:      serverURL.Scheme,
+				crowdsecHost:        serverURL.Host,
+				crowdsecHeader:      "X-Api-Key",
+				crowdsecStreamRoute: "/v1/decisions/stream",
+				updateInterval:      60,
+				remediationFallback: tt.fallback,
+				httpClient:          server.Client(),
+				captchaClient:       validCaptcha,
+				cacheClient:         cacheClient,
+				log:                 log,
+			}
+			if err := handleStreamCache(bouncer); err != nil {
+				t.Fatalf("handleStreamCache() error = %v", err)
+			}
+			cacheClient.Delete(cacheTimeoutKey)
+			if got, _ := cacheClient.Get("192.0.2.20"); got != tt.want {
+				t.Errorf("cached value = %q, want %q", got, tt.want)
+			}
+		})
 	}
 }
 
@@ -530,23 +625,37 @@ func Test_isBodyUnreadable(t *testing.T) {
 	realBody := func() io.ReadCloser { return io.NopCloser(strings.NewReader("data")) }
 	tests := []struct {
 		name          string
+		method        string
 		protoMajor    int
 		contentLength int64
+		contentTypes  []string
 		body          io.ReadCloser
 		want          bool
 	}{
-		{name: "http2 grpc stream without content-length", protoMajor: 2, contentLength: -1, body: realBody(), want: true},
-		{name: "http3 stream without content-length", protoMajor: 3, contentLength: -1, body: realBody(), want: true},
-		{name: "http2 with content-length", protoMajor: 2, contentLength: 42, body: realBody(), want: false},
-		{name: "http1.1 chunked without content-length", protoMajor: 1, contentLength: -1, body: realBody(), want: false},
-		{name: "http2 without body", protoMajor: 2, contentLength: -1, body: nil, want: false},
-		{name: "http2 with http.NoBody", protoMajor: 2, contentLength: -1, body: http.NoBody, want: false},
+		{name: "http2 grpc stream without content-length", method: http.MethodPost, protoMajor: 2, contentLength: -1, contentTypes: []string{"application/grpc"}, body: realBody(), want: true},
+		{name: "http2 grpc+proto stream without content-length", method: http.MethodPost, protoMajor: 2, contentLength: -1, contentTypes: []string{" Application/GRPC+Proto ; charset=utf-8"}, body: realBody(), want: true},
+		{name: "http2 connect stream without content-length", method: http.MethodPost, protoMajor: 2, contentLength: -1, contentTypes: []string{"application/connect+proto"}, body: realBody(), want: true},
+		{name: "http3 grpc stream without content-length", method: http.MethodPost, protoMajor: 3, contentLength: -1, contentTypes: []string{"application/grpc"}, body: realBody(), want: true},
+		{name: "http3 GET without content-length", method: http.MethodGet, protoMajor: 3, contentLength: -1, body: realBody(), want: true},
+		{name: "http3 DELETE without content-length", method: http.MethodDelete, protoMajor: 3, contentLength: -1, body: realBody(), want: true},
+		{name: "http2 grpc-web without content-length is readable", method: http.MethodPost, protoMajor: 2, contentLength: -1, contentTypes: []string{"application/grpc-web+proto"}, body: realBody(), want: false},
+		{name: "http2 duplicate content-type headers are readable", method: http.MethodPost, protoMajor: 2, contentLength: -1, contentTypes: []string{"application/grpc", "application/json"}, body: realBody(), want: false},
+		{name: "http2 POST without content-length and non-streaming content-type", method: http.MethodPost, protoMajor: 2, contentLength: -1, contentTypes: []string{"binary/octet-stream"}, body: realBody(), want: false},
+		{name: "http2 PUT without content-length and empty content-type", method: http.MethodPut, protoMajor: 2, contentLength: -1, body: realBody(), want: false},
+		{name: "http3 PATCH without content-length and non-streaming content-type", method: http.MethodPatch, protoMajor: 3, contentLength: -1, contentTypes: []string{"application/json"}, body: realBody(), want: false},
+		{name: "http2 with content-length", method: http.MethodPost, protoMajor: 2, contentLength: 42, contentTypes: []string{"application/grpc"}, body: realBody(), want: false},
+		{name: "http1.1 chunked without content-length", method: http.MethodPost, protoMajor: 1, contentLength: -1, contentTypes: []string{"application/grpc"}, body: realBody(), want: false},
+		{name: "http2 without body", method: http.MethodPost, protoMajor: 2, contentLength: -1, contentTypes: []string{"application/grpc"}, body: nil, want: false},
+		{name: "http2 with http.NoBody", method: http.MethodPost, protoMajor: 2, contentLength: -1, contentTypes: []string{"application/grpc"}, body: http.NoBody, want: false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			req, _ := http.NewRequest(http.MethodPost, "http://localhost", nil)
+			req, _ := http.NewRequest(tt.method, "http://localhost", nil)
 			req.ProtoMajor = tt.protoMajor
 			req.ContentLength = tt.contentLength
+			for _, ct := range tt.contentTypes {
+				req.Header.Add("Content-Type", ct)
+			}
 			req.Body = tt.body
 			if got := isBodyUnreadable(req); got != tt.want {
 				t.Errorf("isBodyUnreadable() = %v, want %v", got, tt.want)
@@ -746,6 +855,46 @@ func Test_appsecQuery_failureStatuses(t *testing.T) {
 	}
 }
 
+func Test_appsecQuery_uriHeader(t *testing.T) {
+	testCases := []struct {
+		target string
+		want   string
+	}{
+		{target: "/path?a=1", want: "/path?a=1"},
+		{target: "https://example.com/path?a=1", want: "/path?a=1"},
+		{target: "https://example.com", want: "/"},
+		{target: "https://example.com/a%2Fb?q=%20", want: "/a%2Fb?q=%20"},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.target, func(t *testing.T) {
+			var got string
+			appsecServer := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+				got = r.Header.Get(crowdsecAppsecURIHeader)
+				rw.WriteHeader(http.StatusOK)
+			}))
+
+			appsecURL, _ := url.Parse(appsecServer.URL)
+			bouncer := &Bouncer{
+				appsecScheme:     appsecURL.Scheme,
+				appsecHost:       appsecURL.Host,
+				appsecPath:       "/",
+				httpAppsecClient: appsecServer.Client(),
+				log:              logger.New("ERROR", ""),
+			}
+
+			_, err := appsecQuery(bouncer, "1.2.3.4", httptest.NewRequest(http.MethodGet, tc.target, nil))
+			// Close waits for the handler, so reading got below does not race with it.
+			appsecServer.Close()
+			if err != nil {
+				t.Fatalf("appsecQuery() returned error: %v", err)
+			}
+			if got != tc.want {
+				t.Errorf("X-Crowdsec-Appsec-Uri = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 func Test_appsecQuery_reverseProxyStatuses(t *testing.T) {
 	statuses := []int{http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout}
 	for _, status := range statuses {
@@ -845,6 +994,11 @@ func TestHandleNextServeHTTPRelaysStructuredAppsecChallenge(t *testing.T) {
 
 func serveAppsecEnvelope(t *testing.T, envelope string, recorder *httptest.ResponseRecorder) bool {
 	t.Helper()
+	return serveAppsecEnvelopeWithFallback(t, envelope, "", recorder)
+}
+
+func serveAppsecEnvelopeWithFallback(t *testing.T, envelope, fallback string, recorder *httptest.ResponseRecorder) bool {
+	t.Helper()
 	appsecServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusForbidden)
 		_, _ = w.Write([]byte(envelope))
@@ -868,6 +1022,8 @@ func serveAppsecEnvelope(t *testing.T, envelope string, recorder *httptest.Respo
 		httpAppsecClient:        appsecServer.Client(),
 		remediationStatusCode:   http.StatusForbidden,
 		remediationCustomHeader: "X-Remediation",
+		remediationFallback:     fallback,
+		captchaClient:           &captcha.Client{},
 		log:                     logger.New("DEBUG", ""),
 	}
 	req := httptest.NewRequest(http.MethodGet, "http://example.com/protected", nil)
@@ -1133,6 +1289,8 @@ func Test_appsecQuery_unreadableBodyMethods(t *testing.T) {
 				appsecPath:                "/",
 				appsecBodyLimit:           10485760,
 				appsecUnreadableBodyBlock: true,
+				appsecUnreachableBlock:    true,
+				appsecFailureBlock:        true,
 				httpAppsecClient:          appsecServer.Client(),
 				log:                       logger.New("INFO", ""),
 			}
@@ -1140,9 +1298,12 @@ func Test_appsecQuery_unreadableBodyMethods(t *testing.T) {
 			done := make(chan struct{})
 			defer close(done)
 
+			req := newUnreadableRequest(tt.method, done)
+			req.Header.Set("Content-Type", "application/grpc")
+
 			finished := make(chan error, 1)
 			go func() {
-				_, err := appsecQuery(bouncer, "1.2.3.4", newUnreadableRequest(tt.method, done))
+				_, err := appsecQuery(bouncer, "1.2.3.4", req)
 				finished <- err
 			}()
 
@@ -1418,5 +1579,217 @@ func Test_reportMetrics(t *testing.T) {
 	}
 	if dropped, processed := takeMetrics(); len(dropped) != 0 || len(processed) != 0 {
 		t.Errorf("counters not reset after the push: dropped=%v processed=%v", dropped, processed)
+	}
+}
+
+func TestAppsecTimeoutMillisecondsSkipsSlowAppsec(t *testing.T) {
+	release := make(chan struct{})
+	appsecServer := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, _ *http.Request) {
+		select {
+		case <-release:
+		case <-time.After(3 * time.Second):
+		}
+		rw.WriteHeader(http.StatusOK)
+	}))
+	// Not a defer: Yaegi v0.16.3 deadlocks when a deferred call waits for a closure of the same function.
+	t.Cleanup(appsecServer.Close)
+	defer close(release)
+
+	cfg := CreateConfig()
+	cfg.Enabled = true
+	cfg.CrowdsecMode = configuration.AppsecMode
+	cfg.CrowdsecLapiKey = "test"
+	cfg.CrowdsecAppsecEnabled = true
+	cfg.CrowdsecAppsecScheme = configuration.HTTP
+	cfg.CrowdsecAppsecHost = strings.TrimPrefix(appsecServer.URL, "http://")
+	cfg.CrowdsecAppsecUnreachableBlock = false
+	cfg.HTTPTimeoutSeconds = 10
+	cfg.CrowdsecAppsecTimeoutMilliseconds = 100
+
+	nextCalled := false
+	next := http.HandlerFunc(func(rw http.ResponseWriter, _ *http.Request) {
+		nextCalled = true
+		rw.WriteHeader(http.StatusOK)
+	})
+	handler, err := New(context.Background(), next, cfg, "appsec-timeout")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "http://example.com/", nil)
+	req.RemoteAddr = "192.0.2.10:1234"
+	recorder := httptest.NewRecorder()
+	start := time.Now()
+	handler.ServeHTTP(recorder, req)
+	elapsed := time.Since(start)
+
+	if elapsed > time.Second {
+		t.Errorf("expected the AppSec call to give up after ~100ms, request took %s", elapsed)
+	}
+	if !nextCalled || recorder.Code != http.StatusOK {
+		t.Errorf("expected the request to reach the backend (fail open), got status %d nextCalled=%v", recorder.Code, nextCalled)
+	}
+}
+
+// An AppSec hook can SetRemediation() to any string; unknown actions follow remediationFallback.
+func TestHandleNextServeHTTPAppsecUnknownActionFollowsFallback(t *testing.T) {
+	tests := []struct {
+		name     string
+		envelope string
+		fallback string
+		wantNext bool
+		want     int
+	}{
+		{name: "unknown action is a ban by default", envelope: `{"action":"throttle","http_status":403}`, want: http.StatusForbidden},
+		{name: "unknown action keeps the ban status", envelope: `{"action":"throttle","http_status":429}`, fallback: configuration.ActionBan, want: http.StatusTooManyRequests},
+		{name: "unknown action is ignored", envelope: `{"action":"throttle","http_status":403}`, fallback: configuration.ActionIgnore, wantNext: true, want: http.StatusOK},
+		{name: "captcha fallback without provider is a ban", envelope: `{"action":"throttle","http_status":403}`, fallback: configuration.ActionCaptcha, want: http.StatusForbidden},
+		{name: "captcha without provider is a ban by default", envelope: `{"action":"captcha","http_status":403}`, want: http.StatusForbidden},
+		{name: "captcha without provider is ignored", envelope: `{"action":"captcha","http_status":403}`, fallback: configuration.ActionIgnore, wantNext: true, want: http.StatusOK},
+		{name: "ban is not ignored", envelope: `{"action":"ban","http_status":403}`, fallback: configuration.ActionIgnore, want: http.StatusForbidden},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			recorder := httptest.NewRecorder()
+			if got := serveAppsecEnvelopeWithFallback(t, tt.envelope, tt.fallback, recorder); got != tt.wantNext {
+				t.Fatalf("next called = %v, want %v", got, tt.wantNext)
+			}
+			if recorder.Code != tt.want {
+				t.Fatalf("expected status %d, got %d", tt.want, recorder.Code)
+			}
+		})
+	}
+}
+
+// The X-Crowdsec-Appsec-* headers are set by the bouncer only: a client cannot add one,
+// such as the transaction id AppSec uses in its logs.
+func Test_appsecQuery_dropsClientAppsecHeaders(t *testing.T) {
+	var got http.Header
+	appsecServer := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		got = r.Header.Clone()
+		rw.WriteHeader(http.StatusOK)
+	}))
+	defer appsecServer.Close()
+	appsecURL, _ := url.Parse(appsecServer.URL)
+	bouncer := &Bouncer{
+		appsecScheme:     appsecURL.Scheme,
+		appsecHost:       appsecURL.Host,
+		appsecPath:       "/",
+		appsecKey:        "appsec-key",
+		httpAppsecClient: appsecServer.Client(),
+		log:              logger.New("ERROR", ""),
+	}
+	req := httptest.NewRequest(http.MethodGet, "http://example.com/page", nil)
+	req.Header.Set("X-Crowdsec-Appsec-Transaction-Id", "client-chosen")
+	req.Header.Set("X-Crowdsec-Appsec-Ip", "198.51.100.1")
+	req.Header["x-crowdsec-appsec-custom"] = []string{"client-chosen"}
+	req.Header.Set("X-Custom", "kept")
+	if _, err := appsecQuery(bouncer, "192.0.2.80", req); err != nil {
+		t.Fatal(err)
+	}
+	if got.Get("X-Crowdsec-Appsec-Transaction-Id") != "" || got.Get("X-Crowdsec-Appsec-Custom") != "" {
+		t.Errorf("client AppSec headers forwarded: %v", got)
+	}
+	if got.Values("X-Crowdsec-Appsec-Ip")[0] != "192.0.2.80" || len(got.Values("X-Crowdsec-Appsec-Ip")) != 1 {
+		t.Errorf("X-Crowdsec-Appsec-Ip = %q", got.Values("X-Crowdsec-Appsec-Ip"))
+	}
+	if got.Get("X-Crowdsec-Appsec-Api-Key") != "appsec-key" || got.Get("X-Custom") != "kept" {
+		t.Errorf("headers = %v", got)
+	}
+}
+
+func Test_handleStreamCacheKeysByCanonicalIP(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"deleted": [], "new": [
+			{"type": "ban", "scope": "Ip", "value": "2001:DB8::7", "duration": "1h"},
+			{"type": "ban", "scope": "Ip", "value": "::ffff:192.0.2.60", "duration": "1h"},
+			{"type": "ban", "scope": "Range", "value": "198.51.100.0/24", "duration": "1h"},
+			{"type": "ban", "scope": "Ip", "value": "192.0.2.61\r\nFLUSHALL", "duration": "1h"},
+			{"type": "ban", "scope": "Ip", "value": "192.0.2.62_captcha", "duration": "1h"}
+		]}`))
+	}))
+	defer server.Close()
+	serverURL, _ := url.Parse(server.URL)
+	log := logger.New("ERROR", "")
+	cacheClient := &cache.Client{}
+	cacheClient.New(log, false, "", nil, "", "")
+	keys := []string{"2001:db8::7", "2001:DB8::7", "192.0.2.60", "::ffff:192.0.2.60", "198.51.100.0/24", "192.0.2.61\r\nFLUSHALL", "192.0.2.62_captcha"}
+	cacheClient.Delete(cacheTimeoutKey)
+	t.Cleanup(func() {
+		cacheClient.Delete(cacheTimeoutKey)
+		for _, key := range keys {
+			cacheClient.Delete(key)
+		}
+	})
+	bouncer := &Bouncer{
+		crowdsecScheme:      serverURL.Scheme,
+		crowdsecHost:        serverURL.Host,
+		crowdsecHeader:      "X-Api-Key",
+		crowdsecStreamRoute: "/v1/decisions/stream",
+		updateInterval:      60,
+		httpClient:          server.Client(),
+		captchaClient:       &captcha.Client{},
+		cacheClient:         cacheClient,
+		log:                 log,
+	}
+	if err := handleStreamCache(bouncer); err != nil {
+		t.Fatalf("handleStreamCache() error = %v", err)
+	}
+	for i, key := range keys {
+		_, err := cacheClient.Get(key)
+		if cached := err == nil; cached != (i == 0 || i == 2) {
+			t.Errorf("key %q cached = %v", key, cached)
+		}
+	}
+}
+
+// Issue #466: a backend that answers while it reads the body must get all of it, under and just over the limit.
+func TestHandleNextServeHTTPForwardsTheWholeBodyToAnEchoingBackend(t *testing.T) {
+	appsecServer := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
+		_, _ = io.Copy(io.Discard, req.Body)
+		rw.WriteHeader(http.StatusOK)
+	}))
+	defer appsecServer.Close()
+	echoServer := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
+		_, _ = io.Copy(rw, req.Body)
+	}))
+	defer echoServer.Close()
+
+	appsecURL, _ := url.Parse(appsecServer.URL)
+	echoURL, _ := url.Parse(echoServer.URL)
+	const bodyLimit = 1 << 20
+	bouncer := &Bouncer{
+		next:             httputil.NewSingleHostReverseProxy(echoURL),
+		appsecEnabled:    true,
+		appsecScheme:     appsecURL.Scheme,
+		appsecHost:       appsecURL.Host,
+		appsecPath:       "/",
+		appsecBodyLimit:  bodyLimit,
+		httpAppsecClient: appsecServer.Client(),
+		log:              logger.New("INFO", ""),
+	}
+	proxyServer := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
+		bouncer.handleNextServeHTTP(rw, req, "192.0.2.10")
+	}))
+	defer proxyServer.Close()
+
+	for _, size := range []int{bodyLimit / 2, bodyLimit, bodyLimit + 100<<10, 3 * bodyLimit} {
+		t.Run(fmt.Sprintf("%d bytes", size), func(t *testing.T) {
+			body := make([]byte, size)
+			for i := range body {
+				body[i] = byte(i % 251)
+			}
+			for i := 0; i < 5; i++ { //nolint:intrange
+				res, err := proxyServer.Client().Post(proxyServer.URL, "application/octet-stream", bytes.NewReader(body))
+				if err != nil {
+					t.Fatal(err)
+				}
+				echoed, err := io.ReadAll(res.Body)
+				_ = res.Body.Close()
+				if err != nil || !bytes.Equal(echoed, body) {
+					t.Fatalf("backend echoed %d of %d bytes (err: %v)", len(echoed), size, err)
+				}
+			}
+		})
 	}
 }

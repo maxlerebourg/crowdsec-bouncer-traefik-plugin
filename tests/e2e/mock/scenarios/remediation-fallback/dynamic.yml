@@ -1,0 +1,70 @@
+http:
+  routers:
+    ban:
+      rule: "PathPrefix(`/ban`)"
+      entryPoints:
+        - web
+      service: backend
+      middlewares:
+        - bouncer-ban
+    captcha:
+      rule: "PathPrefix(`/captcha`)"
+      entryPoints:
+        - web
+      service: backend
+      middlewares:
+        - bouncer-captcha
+    ignore:
+      rule: "PathPrefix(`/ignore`)"
+      entryPoints:
+        - web
+      service: backend
+      middlewares:
+        - bouncer-ignore
+  services:
+    backend:
+      loadBalancer:
+        servers:
+          - url: "@@BACKEND_URL@@"
+  middlewares:
+    bouncer-ban:
+      plugin:
+        bouncer:
+          enabled: "true"
+          crowdsecMode: live
+          crowdsecLapiScheme: http
+          crowdsecLapiHost: "@@LAPI_HOST@@"
+          crowdsecLapiKey: "@@APIKEY@@"
+          forwardedHeadersTrustedIps:
+            - "127.0.0.1/32"
+          remediationFallback: ban
+    bouncer-captcha:
+      plugin:
+        bouncer:
+          enabled: "true"
+          crowdsecMode: live
+          crowdsecLapiScheme: http
+          crowdsecLapiHost: "@@LAPI_HOST@@"
+          crowdsecLapiKey: "@@APIKEY@@"
+          forwardedHeadersTrustedIps:
+            - "127.0.0.1/32"
+          remediationFallback: captcha
+          captchaProvider: custom
+          captchaCustomJsUrl: "http://test.com"
+          captchaCustomKey: "captcha-response"
+          captchaCustomResponse: "response-captcha"
+          captchaCustomValidateUrl: "http://@@LAPI_HOST@@/captcha/validate"
+          captchaSiteKey: "1x00000000000000000000AA"
+          captchaSecretKey: "1x0000000000000000000000000000000AA"
+          captchaFilePath: "@@SCENARIO_DIR@@/../captcha/captcha.html"
+    bouncer-ignore:
+      plugin:
+        bouncer:
+          enabled: "true"
+          crowdsecMode: live
+          crowdsecLapiScheme: http
+          crowdsecLapiHost: "@@LAPI_HOST@@"
+          crowdsecLapiKey: "@@APIKEY@@"
+          forwardedHeadersTrustedIps:
+            - "127.0.0.1/32"
+          remediationFallback: ignore

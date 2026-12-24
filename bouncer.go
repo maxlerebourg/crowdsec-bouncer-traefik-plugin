@@ -28,6 +28,7 @@ import (
 )
 
 const (
+	crowdsecAppsecHeaderPrefix      = "X-Crowdsec-Appsec-"
 	crowdsecAppsecIPHeader          = "X-Crowdsec-Appsec-Ip"
 	crowdsecAppsecURIHeader         = "X-Crowdsec-Appsec-Uri"
 	crowdsecAppsecHostHeader        = "X-Crowdsec-Appsec-Host"
@@ -44,9 +45,6 @@ const (
 	crowdsecCapiLoginRoute          = "v2/watchers/login"
 	crowdsecCapiStreamRoute         = "v2/decisions/stream"
 	cacheTimeoutKey                 = "updated"
-	appsecAllowAction               = "allow"
-	appsecChallengeAction           = "challenge"
-	appsecCaptchaAction             = "captcha"
 	appsecOrigin                    = "appsec"
 	appsecChallengePathPrefix       = "/crowdsec-internal/challenge/"
 	appsecResponseBodyLimit         = 1 << 20 // 1 MiB
@@ -119,9 +117,11 @@ type Bouncer struct {
 	updateMaxFailure          int64
 	defaultDecisionTimeout    int64
 	remediationStatusCode     int
+	remediationFallback       string
 	remediationCustomHeader   string
 	forwardedCustomHeader     string
 	crowdsecStreamRoute       string
+	crowdsecQuery             string
 	crowdsecHeader            string
 	redisUnreachableBlock     bool
 	banTemplate               *template.Template
@@ -188,6 +188,7 @@ func New(_ context.Context, next http.Handler, config *configuration.Config, nam
 
 	var tlsConfig *tls.Config
 	crowdsecStreamRoute := ""
+	crowdsecQuery := ""
 	crowdsecHeader := ""
 	if config.CrowdsecMode == configuration.AloneMode {
 		config.CrowdsecCapiMachineID, _ = configuration.GetVariable(config, "CrowdsecCapiMachineID")
@@ -200,6 +201,7 @@ func New(_ context.Context, next http.Handler, config *configuration.Config, nam
 		crowdsecHeader = crowdsecCapiHeader
 	} else {
 		crowdsecStreamRoute = crowdsecLapiStreamRoute
+		crowdsecQuery = configuration.GetLapiDecisionQuery(config)
 		crowdsecHeader = crowdsecLapiHeader
 		tlsConfig, err = configuration.GetTLSConfigCrowdsec(config, log, false)
 		if err != nil {
@@ -253,11 +255,13 @@ func New(_ context.Context, next http.Handler, config *configuration.Config, nam
 		forwardedCustomHeader:     config.ForwardedHeadersCustomName,
 		defaultDecisionTimeout:    config.DefaultDecisionSeconds,
 		remediationStatusCode:     config.RemediationStatusCode,
+		remediationFallback:       config.RemediationFallback,
 		redisUnreachableBlock:     config.RedisCacheUnreachableBlock,
 		banTemplate:               banTemplate,
 		banTemplateContentType:    banTemplateContentType,
 		traceCustomHeader:         config.TraceHeadersCustomName,
 		crowdsecStreamRoute:       crowdsecStreamRoute,
+		crowdsecQuery:             crowdsecQuery,
 		crowdsecHeader:            crowdsecHeader,
 		log:                       log,
 		serverPoolStrategy: &ip.PoolStrategy{
@@ -282,7 +286,7 @@ func New(_ context.Context, next http.Handler, config *configuration.Config, nam
 				IdleConnTimeout:     30 * time.Second,
 				TLSClientConfig:     tlsAppsecConfig,
 			},
-			Timeout: time.Duration(config.HTTPTimeoutSeconds) * time.Second,
+			Timeout: configuration.GetAppsecTimeout(config),
 		},
 		cacheClient:   &cache.Client{},
 		captchaClient: &captcha.Client{},
@@ -476,9 +480,10 @@ func (bouncer *Bouncer) handleBanStatusServeHTTP(rw http.ResponseWriter, req *ht
 	countDropped(origin, remoteIP)
 
 	if bouncer.remediationCustomHeader != "" {
-		rw.Header().Set(bouncer.remediationCustomHeader, "ban")
+		rw.Header().Set(bouncer.remediationCustomHeader, configuration.ActionBan)
 	}
 	rw.Header().Set("Content-Type", bouncer.banTemplateContentType)
+	rw.Header().Set("Cache-Control", configuration.NoStore)
 	rw.WriteHeader(statusCode)
 	if bouncer.banTemplate == nil || req.Method == http.MethodHead {
 		return
@@ -503,20 +508,26 @@ func (bouncer *Bouncer) handleBanStatusServeHTTP(rw http.ResponseWriter, req *ht
 	}
 }
 
+func (bouncer *Bouncer) handleCaptchaServeHTTP(rw http.ResponseWriter, req *http.Request, remoteIP, origin string) bool {
+	if bouncer.captchaClient.Check(remoteIP) {
+		if bouncer.captchaClient.HasResponse(req) {
+			bouncer.captchaClient.ServeSolved(rw, req)
+			return true
+		}
+		return false
+	}
+	countDropped(origin, remoteIP)
+	bouncer.captchaClient.ServeHTTP(rw, req, remoteIP)
+	return true
+}
+
 func (bouncer *Bouncer) handleRemediationServeHTTP(rw http.ResponseWriter, req *http.Request, remoteIP, value string) {
 	remediation, origin := cache.SplitOrigin(value)
 	bouncer.log.Debug(fmt.Sprintf("handleRemediationServeHTTP ip:%s remediation:%s", remoteIP, remediation))
-	if bouncer.captchaClient.Valid && remediation == cache.CaptchaValue && req.Method != http.MethodHead {
-		if bouncer.captchaClient.Check(remoteIP) {
-			if bouncer.captchaClient.HasResponse(req) {
-				bouncer.captchaClient.ServeSolved(rw, req)
-				return
-			}
+	if remediation == cache.CaptchaValue && bouncer.captchaClient.Valid && req.Method != http.MethodHead {
+		if !bouncer.handleCaptchaServeHTTP(rw, req, remoteIP, origin) {
 			bouncer.handleNextServeHTTP(rw, req, remoteIP)
-			return
 		}
-		countDropped(origin, remoteIP)
-		bouncer.captchaClient.ServeHTTP(rw, req, remoteIP)
 		return
 	}
 	bouncer.handleBanServeHTTP(rw, req, remoteIP, configuration.ReasonLAPI, origin)
@@ -537,8 +548,19 @@ func (bouncer *Bouncer) handleNextServeHTTP(rw http.ResponseWriter, req *http.Re
 			http.NotFound(rw, req)
 			return
 		}
+		bouncer.enableFullDuplex(rw)
 	}
 	bouncer.next.ServeHTTP(rw, req)
+}
+
+// enableFullDuplex stops net/http from draining the HTTP/1 body appsecQuery started reading once the response starts (#466).
+func (bouncer *Bouncer) enableFullDuplex(rw http.ResponseWriter) {
+	if bouncer.appsecBodyLimit <= 0 {
+		return
+	}
+	if err := http.NewResponseController(rw).EnableFullDuplex(); err != nil {
+		bouncer.log.Debug("handleNextServeHTTP:enableFullDuplex " + err.Error())
+	}
 }
 
 func (bouncer *Bouncer) isAppsecExcluded(req *http.Request, remoteIP string) bool {
@@ -551,27 +573,27 @@ func (bouncer *Bouncer) isAppsecExcluded(req *http.Request, remoteIP string) boo
 
 func (bouncer *Bouncer) handleAppsecDecisionServeHTTP(rw http.ResponseWriter, req *http.Request, remoteIP string, decision *AppSecResponse) bool {
 	switch {
-	case decision == nil || decision.Action == appsecAllowAction:
+	case decision == nil || decision.Action == configuration.ActionAllow:
 		return false
-	case decision.Action == appsecChallengeAction:
+	case decision.Action == configuration.ActionChallenge:
 		bouncer.handleAppsecResponseServeHTTP(rw, req, remoteIP, decision)
-	case decision.Action == appsecCaptchaAction && bouncer.captchaClient.Valid && req.Method != http.MethodHead:
-		if bouncer.captchaClient.Check(remoteIP) {
-			if !bouncer.captchaClient.HasResponse(req) {
-				return false
-			}
-			bouncer.captchaClient.ServeSolved(rw, req)
-			return true
-		}
-		countDropped(appsecOrigin, remoteIP)
-		bouncer.captchaClient.ServeHTTP(rw, req, remoteIP)
+		return true
+	}
+	// Unknown actions, set by SetRemediation() in an AppSec hook, follow remediationFallback like LAPI decisions.
+	remediation := bouncer.remediationValue(decision.Action)
+	switch {
+	case remediation == "":
+		return false
+	case remediation == cache.CaptchaValue && bouncer.captchaClient.Valid && req.Method != http.MethodHead:
+		return bouncer.handleCaptchaServeHTTP(rw, req, remoteIP, appsecOrigin)
 	case decision.HTTPStatus >= http.StatusOK && decision.HTTPStatus <= 599:
 		// An AppSec ban with http_status set by SetReturnCode(), response with it.
 		bouncer.handleBanStatusServeHTTP(rw, req, remoteIP, configuration.ReasonAPPSEC, appsecOrigin, decision.HTTPStatus)
+		return true
 	default:
 		bouncer.handleBanServeHTTP(rw, req, remoteIP, configuration.ReasonAPPSEC, appsecOrigin)
+		return true
 	}
-	return true
 }
 
 func (bouncer *Bouncer) handleAppsecErrorServeHTTP(rw http.ResponseWriter, req *http.Request, remoteIP string, err error) {
@@ -590,6 +612,8 @@ func (bouncer *Bouncer) handleAppsecResponseServeHTTP(rw http.ResponseWriter, re
 		countDropped(appsecOrigin, remoteIP)
 	}
 
+	// The challenge's own headers, set by CrowdSec, may replace this one.
+	rw.Header().Set("Cache-Control", configuration.NoStore)
 	for name, values := range decision.UserHeaders {
 		rw.Header().Del(name)
 		for _, value := range values {
@@ -600,7 +624,7 @@ func (bouncer *Bouncer) handleAppsecResponseServeHTTP(rw http.ResponseWriter, re
 		rw.Header().Add("Set-Cookie", cookie)
 	}
 	if bouncer.remediationCustomHeader != "" {
-		rw.Header().Set(bouncer.remediationCustomHeader, "challenge")
+		rw.Header().Set(bouncer.remediationCustomHeader, configuration.ActionChallenge)
 	}
 	rw.WriteHeader(decision.HTTPStatus)
 
@@ -651,7 +675,7 @@ func handleNoStreamCache(bouncer *Bouncer, remoteIP string) (string, error) {
 		Scheme:   bouncer.crowdsecScheme,
 		Host:     bouncer.crowdsecHost,
 		Path:     bouncer.crowdsecPath + crowdsecLapiRoute,
-		RawQuery: fmt.Sprintf("ip=%v", remoteIP),
+		RawQuery: fmt.Sprintf("ip=%v%s", remoteIP, bouncer.crowdsecQuery),
 	}
 	body, err := crowdsecQuery(bouncer, routeURL.String(), nil)
 	if err != nil {
@@ -673,32 +697,27 @@ func handleNoStreamCache(bouncer *Bouncer, remoteIP string) (string, error) {
 	if err != nil {
 		return cache.BannedValue, fmt.Errorf("handleNoStreamCache:parseBody %w", err)
 	}
-	if len(decisions) == 0 {
+	var decision Decision
+	value := ""
+	for _, d := range decisions {
+		remediation := bouncer.remediationValue(d.Type)
+		if remediation == "" {
+			continue
+		}
+		decision, value = d, remediation
+		if value == cache.BannedValue {
+			break
+		}
+	}
+	if value == "" {
 		if isLiveMode {
 			bouncer.cacheClient.Set(remoteIP, cache.NoBannedValue, bouncer.defaultDecisionTimeout)
 		}
 		return cache.NoBannedValue, nil
 	}
-	var decision Decision
-	for _, d := range decisions {
-		decision = d
-		if decision.Type == "ban" {
-			break
-		}
-	}
 	duration, err := time.ParseDuration(decision.Duration)
 	if err != nil {
 		return cache.BannedValue, fmt.Errorf("handleNoStreamCache:parseDuration %w", err)
-	}
-	var value string
-	switch decision.Type {
-	case "ban":
-		value = cache.BannedValue
-	case "captcha":
-		value = cache.CaptchaValue
-	default:
-		bouncer.log.Info("handleStreamCache:unknownType " + decision.Type)
-		value = cache.BannedValue
 	}
 	value = cache.WithOrigin(value, decisionOrigin(decision))
 	if isLiveMode && bouncer.defaultDecisionTimeout > 0 {
@@ -709,6 +728,26 @@ func handleNoStreamCache(bouncer *Bouncer, remoteIP string) (string, error) {
 		bouncer.cacheClient.Set(remoteIP, value, durationSecond)
 	}
 	return value, errors.New("handleNoStreamCache:banned")
+}
+
+func (bouncer *Bouncer) remediationValue(decisionType string) string {
+	switch {
+	case decisionType == configuration.ActionAllow:
+		return ""
+	case decisionType == configuration.ActionBan:
+		return cache.BannedValue
+	case decisionType == configuration.ActionCaptcha && bouncer.captchaClient.Valid:
+		return cache.CaptchaValue
+	}
+	bouncer.log.Info(fmt.Sprintf("remediationValue:unknownType type:%s fallback:%s", decisionType, bouncer.remediationFallback))
+	switch {
+	case bouncer.remediationFallback == configuration.ActionIgnore:
+		return ""
+	case bouncer.remediationFallback == configuration.ActionCaptcha && bouncer.captchaClient.Valid:
+		return cache.CaptchaValue
+	default:
+		return cache.BannedValue
+	}
 }
 
 func getToken(bouncer *Bouncer) error {
@@ -767,7 +806,7 @@ func handleStreamCache(bouncer *Bouncer) error {
 		Scheme:   bouncer.crowdsecScheme,
 		Host:     bouncer.crowdsecHost,
 		Path:     bouncer.crowdsecPath + bouncer.crowdsecStreamRoute,
-		RawQuery: fmt.Sprintf("startup=%t", !isCrowdsecStreamHealthy || isCrowdsecStreamStartup),
+		RawQuery: fmt.Sprintf("startup=%t%s", !isCrowdsecStreamHealthy || isCrowdsecStreamStartup, bouncer.crowdsecQuery),
 	}
 	body, err := crowdsecQuery(bouncer, streamRouteURL.String(), nil)
 	if err != nil {
@@ -778,24 +817,28 @@ func handleStreamCache(bouncer *Bouncer) error {
 	if err != nil {
 		return fmt.Errorf("handleStreamCache:parseBody %w", err)
 	}
+	// Key decisions by canonical IP like ip.GetRemoteIP, and keep non-IP values such as Ranges out of the cache.
 	for _, decision := range stream.Deleted {
-		bouncer.cacheClient.Delete(decision.Value)
-	}
-	for _, decision := range stream.New {
-		duration, err := time.ParseDuration(decision.Duration)
-		if err == nil {
-			var value string
-			switch decision.Type {
-			case "ban":
-				value = cache.BannedValue
-			case "captcha":
-				value = cache.CaptchaValue
-			default:
-				bouncer.log.Info("handleStreamCache:unknownType " + decision.Type)
-				value = cache.BannedValue
-			}
-			bouncer.cacheClient.Set(decision.Value, cache.WithOrigin(value, decisionOrigin(decision)), int64(duration.Seconds()))
+		key := ip.Canonical(decision.Value)
+		if key != "" && bouncer.remediationValue(decision.Type) != "" {
+			bouncer.cacheClient.Delete(key)
 		}
+	}
+	skipped := 0
+	for _, decision := range stream.New {
+		key := ip.Canonical(decision.Value)
+		if key == "" {
+			skipped++
+			continue
+		}
+		duration, err := time.ParseDuration(decision.Duration)
+		value := bouncer.remediationValue(decision.Type)
+		if err == nil && value != "" {
+			bouncer.cacheClient.Set(key, cache.WithOrigin(value, decisionOrigin(decision)), int64(duration.Seconds()))
+		}
+	}
+	if skipped > 0 {
+		bouncer.log.Info(fmt.Sprintf("handleStreamCache:skipped %d decisions whose value is not an IP", skipped))
 	}
 	bouncer.log.Debug("handleStreamCache:updated")
 	isCrowdsecStreamStartup = false
@@ -855,17 +898,30 @@ func crowdsecQuery(bouncer *Bouncer, stringURL string, data []byte) ([]byte, err
 	return body, nil
 }
 
-// isBodyUnreadable reports whether the request body cannot be buffered before
-// forwarding it to the Appsec component. An HTTP/2 or HTTP/3 request without a
-// Content-Length (typically a bidirectional gRPC stream) keeps its body open
-// for the whole life of the stream and never reaches EOF, so reading it with
-// io.ReadAll would block until the request times out and is wrongly turned into
-// a 403.
-func isBodyUnreadable(httpReq *http.Request) bool {
-	return httpReq.Body != nil && httpReq.Body != http.NoBody && httpReq.ProtoMajor >= 2 && httpReq.ContentLength < 0
+// isStreamingContentType reports whether the Content-Type is a gRPC or Connect stream.
+func isStreamingContentType(contentType string) bool {
+	mediaType, _, _ := strings.Cut(contentType, ";")
+	mediaType = strings.TrimSpace(strings.ToLower(mediaType))
+	return mediaType == "application/grpc" ||
+		strings.HasPrefix(mediaType, "application/grpc+") ||
+		strings.HasPrefix(mediaType, "application/connect+")
 }
 
-// isMethodWithBody used only when isBodyUnreadable returns true but the request method can't have body.
+// isBodyUnreadable reports whether the request body cannot be buffered for the Appsec query: an
+// HTTP/2 or HTTP/3 request without a Content-Length that is a gRPC or Connect stream, which may
+// never reach EOF, or whose method takes no body.
+func isBodyUnreadable(httpReq *http.Request) bool {
+	if httpReq.Body == nil || httpReq.Body == http.NoBody || httpReq.ProtoMajor < 2 || httpReq.ContentLength >= 0 {
+		return false
+	}
+	if !isMethodWithBody(httpReq.Method) {
+		return true
+	}
+	contentTypes := httpReq.Header.Values("Content-Type")
+	return len(contentTypes) == 1 && isStreamingContentType(contentTypes[0])
+}
+
+// isMethodWithBody reports whether the HTTP method carries a request body that AppSec should buffer or drop.
 func isMethodWithBody(method string) bool {
 	switch method {
 	case http.MethodPost, http.MethodPut, http.MethodPatch:
@@ -890,21 +946,29 @@ func appsecQuery(bouncer *Bouncer, ip string, httpReq *http.Request) (*AppSecRes
 		}
 		req, _ = http.NewRequest(http.MethodGet, routeURL.String(), nil)
 	case bouncer.appsecBodyLimit > 0 && httpReq.Body != nil:
-		var bodyBuffer bytes.Buffer
-		limitedReader := io.LimitReader(httpReq.Body, bouncer.appsecBodyLimit)
-		teeReader := io.TeeReader(limitedReader, &bodyBuffer)
-		bodyBytes, err := io.ReadAll(teeReader)
+		bodyBytes, err := io.ReadAll(io.LimitReader(httpReq.Body, bouncer.appsecBodyLimit))
 		if err != nil {
 			return nil, fmt.Errorf("%w %w", errAppsecGetBody, err)
 		}
-		// Conserve body intact after reading it for other middlewares and service
-		httpReq.Body = io.NopCloser(io.MultiReader(&bodyBuffer, httpReq.Body))
-		req, _ = http.NewRequest(http.MethodPost, routeURL.String(), bytes.NewBuffer(bodyBytes))
+		// Restore the body; both readers only read bodyBytes. Below the limit LimitReader
+		// hit EOF, so bodyBytes replaces the original Body, which net/http may close once
+		// the response starts (#466); at the limit, the tail is still in the original Body.
+		if int64(len(bodyBytes)) < bouncer.appsecBodyLimit {
+			httpReq.Body = io.NopCloser(bytes.NewReader(bodyBytes))
+		} else {
+			httpReq.Body = io.NopCloser(io.MultiReader(bytes.NewReader(bodyBytes), httpReq.Body))
+		}
+		req, _ = http.NewRequest(http.MethodPost, routeURL.String(), bytes.NewReader(bodyBytes))
 	default:
 		req, _ = http.NewRequest(http.MethodGet, routeURL.String(), nil)
 	}
 
 	for key, headers := range httpReq.Header {
+		// The X-Crowdsec-Appsec-* headers are the protocol between the bouncer and AppSec:
+		// a client must not set any of them, such as the transaction id of AppSec's logs.
+		if strings.HasPrefix(http.CanonicalHeaderKey(key), crowdsecAppsecHeaderPrefix) {
+			continue
+		}
 		for _, value := range headers {
 			req.Header.Add(key, value)
 		}
@@ -913,7 +977,8 @@ func appsecQuery(bouncer *Bouncer, ip string, httpReq *http.Request) (*AppSecRes
 	req.Header.Set(crowdsecAppsecIPHeader, ip)
 	req.Header.Set(crowdsecAppsecVerbHeader, httpReq.Method)
 	req.Header.Set(crowdsecAppsecHostHeader, httpReq.Host)
-	req.Header.Set(crowdsecAppsecURIHeader, httpReq.URL.String())
+	// AppSec expects the request target in origin-form: CrowdSec >= 1.8.3 drops an absolute URI as malformed_uri.
+	req.Header.Set(crowdsecAppsecURIHeader, httpReq.URL.RequestURI())
 	req.Header.Set(crowdsecAppsecUserAgent, httpReq.Header.Get("User-Agent"))
 	if httpReq.ProtoMajor > 0 {
 		req.Header.Set(crowdsecAppsecHTTPVersionHeader, fmt.Sprintf("%d%d", httpReq.ProtoMajor, httpReq.ProtoMinor))
@@ -969,7 +1034,7 @@ func appsecQuery(bouncer *Bouncer, ip string, httpReq *http.Request) (*AppSecRes
 		if decision.Action == "" || decision.HTTPStatus == 0 {
 			return nil, errors.New("appsecQuery:responseAppsecKeysMissing")
 		}
-		if decision.Action == appsecChallengeAction && decision.UserBodyContent == "" {
+		if decision.Action == configuration.ActionChallenge && decision.UserBodyContent == "" {
 			return nil, errors.New("appsecQuery:challengeBodyMissing")
 		}
 		return &decision, nil

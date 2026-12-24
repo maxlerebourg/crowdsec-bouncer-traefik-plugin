@@ -32,7 +32,7 @@ It is not directly accessible from Traefik even when importing the plugin, so [d
 ```yaml 
   ...
   traefik:
-    image: "traefik:v3.0.0"
+    image: "traefik:v3.8.0"
     volumes:
       - './captcha.html:/captcha.html'
   ...

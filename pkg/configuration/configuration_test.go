@@ -26,6 +26,18 @@ func getMinimalConfig() *Config {
 	return cfg
 }
 
+func getCaptchaConfig(mode, captchaFilePath string) *Config {
+	cfg := getMinimalConfig()
+	cfg.CrowdsecMode = mode
+	cfg.CrowdsecCapiMachineID = "machine"
+	cfg.CrowdsecCapiPassword = "password"
+	cfg.CaptchaProvider = HcaptchaProvider
+	cfg.CaptchaSiteKey = "site"
+	cfg.CaptchaSecretKey = "secret"
+	cfg.CaptchaFilePath = captchaFilePath
+	return cfg
+}
+
 func Test_contains(t *testing.T) {
 	type args struct {
 		source []string
@@ -106,6 +118,13 @@ func Test_ValidateParams(t *testing.T) {
 	cfg9.LogLevel = "info"
 	cfg10 := getMinimalConfig()
 	cfg10.LogLevel = "Warning"
+	cfg11 := getCaptchaConfig(LiveMode, "")
+	cfg12 := getCaptchaConfig(AloneMode, "missing.html")
+	cfg13 := getCaptchaConfig(AloneMode, "../../captcha.html")
+	cfg14 := getCaptchaConfig(AloneMode, "../../captcha.html")
+	cfg14.CaptchaSiteKeyFile = "missing-site-key"
+	cfg15 := getCaptchaConfig(AloneMode, "../../captcha.html")
+	cfg15.BanFilePath = "missing.html"
 	type args struct {
 		config *Config
 	}
@@ -127,6 +146,13 @@ func Test_ValidateParams(t *testing.T) {
 		{name: "Valid log level uppercase INFO", args: args{config: cfg8}, wantErr: false},
 		{name: "Valid log level lowercase info", args: args{config: cfg9}, wantErr: false},
 		{name: "Invalid log level Warning", args: args{config: cfg10}, wantErr: true},
+		// Captcha and ban templates, in every mode
+		{name: "Validate a captcha config", args: args{config: getCaptchaConfig(LiveMode, "../../captcha.html")}, wantErr: false},
+		{name: "Not validate a captcha provider without template", args: args{config: cfg11}, wantErr: true},
+		{name: "Not validate a missing captcha template in alone mode", args: args{config: cfg12}, wantErr: true},
+		{name: "Validate a captcha config in alone mode", args: args{config: cfg13}, wantErr: false},
+		{name: "Not validate a missing captcha site key file in alone mode", args: args{config: cfg14}, wantErr: true},
+		{name: "Not validate a missing ban template in alone mode", args: args{config: cfg15}, wantErr: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -322,6 +348,72 @@ func Test_getContentTypeFromPath(t *testing.T) {
 			got := getContentTypeFromPath(tt.path)
 			if got != tt.expected {
 				t.Errorf("GetContentTypeFromPath(%q) = %q, want %q", tt.path, got, tt.expected)
+			}
+		})
+	}
+}
+
+func Test_GetAppsecTimeout(t *testing.T) {
+	tests := []struct {
+		name          string
+		httpSeconds   int64
+		appsecMillis  int64
+		wantTimeoutMs int64
+	}{
+		{name: "falls back to HTTPTimeoutSeconds when unset", httpSeconds: 10, appsecMillis: 0, wantTimeoutMs: 10000},
+		{name: "uses CrowdsecAppsecTimeoutMilliseconds when set", httpSeconds: 10, appsecMillis: 300, wantTimeoutMs: 300},
+		{name: "may be longer than HTTPTimeoutSeconds", httpSeconds: 1, appsecMillis: 2500, wantTimeoutMs: 2500},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := getMinimalConfig()
+			cfg.HTTPTimeoutSeconds = tt.httpSeconds
+			cfg.CrowdsecAppsecTimeoutMilliseconds = tt.appsecMillis
+			if got := GetAppsecTimeout(cfg).Milliseconds(); got != tt.wantTimeoutMs {
+				t.Errorf("GetAppsecTimeout() = %dms, want %dms", got, tt.wantTimeoutMs)
+			}
+		})
+	}
+}
+
+func Test_validateParamsRequiredAppsecTimeout(t *testing.T) {
+	cfg := getMinimalConfig()
+	cfg.CrowdsecAppsecTimeoutMilliseconds = -1
+	if err := validateParamsRequired(cfg); err == nil {
+		t.Error("validateParamsRequired() accepted a negative CrowdsecAppsecTimeoutMilliseconds")
+	}
+	cfg.CrowdsecAppsecTimeoutMilliseconds = 0
+	if err := validateParamsRequired(cfg); err != nil {
+		t.Errorf("validateParamsRequired() rejected CrowdsecAppsecTimeoutMilliseconds=0: %v", err)
+	}
+}
+
+func Test_GetLapiDecisionQuery(t *testing.T) {
+	tests := []struct {
+		name          string
+		mode          string
+		origins       []string
+		containing    []string
+		notContaining []string
+		want          string
+	}{
+		{"no filter", LiveMode, nil, nil, nil, ""},
+		{"all filters", StreamMode, []string{"CAPI"}, []string{"crowdsecurity/http", "probing"}, []string{"ssh"}, "&origins=CAPI&scenarios_containing=crowdsecurity%2Fhttp%2Cprobing&scenarios_not_containing=ssh"},
+		{"blank words are dropped", LiveMode, []string{"", " "}, []string{""}, []string{"", " ssh ", "bf,", " "}, "&scenarios_not_containing=ssh%2Cbf"},
+		{"only blank words", LiveMode, []string{","}, []string{" "}, []string{","}, ""},
+		{"origins are split and trimmed, case is kept", StreamMode, []string{"CAPI, lists", " cscli "}, nil, nil, "&origins=CAPI%2Clists%2Ccscli"},
+		{"none mode applies the filters", NoneMode, nil, nil, []string{"ssh"}, "&scenarios_not_containing=ssh"},
+		{"alone mode ignores the filters", AloneMode, []string{"cscli"}, []string{"http"}, []string{"ssh"}, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			config := New()
+			config.CrowdsecMode = tt.mode
+			config.CrowdsecLapiOrigins = tt.origins
+			config.CrowdsecLapiScenariosContaining = tt.containing
+			config.CrowdsecLapiScenariosNotContaining = tt.notContaining
+			if got := GetLapiDecisionQuery(config); got != tt.want {
+				t.Errorf("GetLapiDecisionQuery() = %q, want %q", got, tt.want)
 			}
 		})
 	}

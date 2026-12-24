@@ -79,7 +79,11 @@ func (c *Client) New(log *slog.Logger, cacheClient *cache.Client, httpClient *ht
 	c.siteKey = siteKey
 	c.secretKey = secretKey
 	c.remediationCustomHeader = remediationCustomHeader
-	template, contentType, _ := configuration.GetTemplate(captchaTemplatePath)
+	template, contentType, err := configuration.GetTemplate(captchaTemplatePath)
+	if err != nil {
+		c.Valid = false
+		return fmt.Errorf("captcha template: %w", err)
+	}
 	c.template = template
 	c.templateContentType = contentType
 	c.gracePeriodSeconds = gracePeriodSeconds
@@ -91,6 +95,7 @@ func (c *Client) New(log *slog.Logger, cacheClient *cache.Client, httpClient *ht
 
 // ServeHTTP Handle captcha html page or validation.
 func (c *Client) ServeHTTP(rw http.ResponseWriter, r *http.Request, remoteIP string) {
+	rw.Header().Set("Cache-Control", configuration.NoStore)
 	valid, err := c.Validate(r)
 	if err != nil {
 		c.log.Info("captcha:ServeHTTP:validate " + err.Error())
@@ -105,7 +110,7 @@ func (c *Client) ServeHTTP(rw http.ResponseWriter, r *http.Request, remoteIP str
 	}
 	rw.Header().Set("Content-Type", c.templateContentType)
 	if c.remediationCustomHeader != "" {
-		rw.Header().Set(c.remediationCustomHeader, "captcha")
+		rw.Header().Set(c.remediationCustomHeader, configuration.ActionCaptcha)
 	}
 	rw.WriteHeader(http.StatusOK)
 	err = c.template.Execute(rw, map[string]string{
@@ -123,6 +128,7 @@ func (c *Client) ServeSolved(rw http.ResponseWriter, r *http.Request) {
 	if c.remediationCustomHeader != "" {
 		rw.Header().Set(c.remediationCustomHeader, "solved-captcha")
 	}
+	rw.Header().Set("Cache-Control", configuration.NoStore)
 	http.Redirect(rw, r, r.URL.String(), http.StatusFound)
 }
 

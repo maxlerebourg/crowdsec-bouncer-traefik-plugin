@@ -52,7 +52,7 @@ func TestSolvedCaptchaSubmission(t *testing.T) {
 			rw := httptest.NewRecorder()
 
 			if tt.appsec {
-				if !bouncer.handleAppsecDecisionServeHTTP(rw, req, "192.0.2.1", &AppSecResponse{Action: appsecCaptchaAction}) {
+				if !bouncer.handleAppsecDecisionServeHTTP(rw, req, "192.0.2.1", &AppSecResponse{Action: configuration.ActionCaptcha}) {
 					bouncer.next.ServeHTTP(rw, req)
 				}
 			} else {
