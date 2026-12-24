@@ -73,18 +73,12 @@ The plugin is the **bouncer**: it enforces these decisions inside Traefik.
 
 ## How a request flows
 
-```mermaid
-flowchart LR
-    U([Client]) --> T[Traefik entrypoint]
-    T --> P{CrowdSec bouncer<br/>middleware}
-    P -- "ban" --> B[403 / ban page]
-    P -- "captcha" --> C[Captcha page]
-    P -- "AppSec blocks" --> B
-    P -- "no decision" --> S[Your service]
-    L[(CrowdSec LAPI)] -. decisions .-> P
-    A[(CrowdSec AppSec)] <-. request check .-> P
-    T -. access logs .-> CS[CrowdSec agent] --> L
-```
+<div class="cs-flow">
+--8<-- "docs/assets/images/request-flow.svg"
+--8<-- "docs/assets/images/request-flow-portrait.svg"
+</div>
+
+[How it works](concepts/how-it-works.md) explains each step, and [operating modes](concepts/modes.md) how the bouncer gets the decisions.
 
 ## Requirements
 

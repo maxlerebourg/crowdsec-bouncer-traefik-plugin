@@ -35,10 +35,14 @@
 }
 
 .cs-hero__actions {
+  margin: 0 0 1.2rem;
+}
+
+.cs-hero__actions > p {
   display: flex;
   flex-wrap: wrap;
   gap: 0.6rem;
-  margin: 0 0 1.2rem;
+  margin: 0;
 }
 
 .cs-hero__actions .md-button {
@@ -69,7 +73,6 @@
   transform: translateX(0.15rem);
 }
 
-.cs-hero__meta,
 .cs-hero__meta > p {
   display: flex;
   flex-wrap: wrap;
@@ -127,6 +130,10 @@
 .md-typeset .cs-features .twemoji,
 .md-typeset .cs-next .twemoji {
   color: var(--md-typeset-a-color);
+}
+
+.md-typeset .cs-features > ul > li > p:first-child .twemoji {
+  margin-right: 0.3rem;
 }
 
 @media screen and (min-width: 45em) {
@@ -190,4 +197,102 @@
   .md-typeset table:not([class]) code wbr {
     display: none;
   }
+}
+
+.cs-flow {
+  margin: 1.2rem 0;
+}
+
+.cs-flow > svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.cs-flow > .rf-landscape {
+  display: none;
+}
+
+.cs-flow > .rf-portrait {
+  max-width: 24rem;
+  margin: 0 auto;
+}
+
+@media screen and (min-width: 45em) {
+  .cs-flow > .rf-landscape {
+    display: block;
+  }
+
+  .cs-flow > .rf-portrait {
+    display: none;
+  }
+}
+
+.cs-flow--ready .rf-steps {
+  display: none;
+}
+
+.cs-flow--paused .rf-anim {
+  animation-play-state: paused !important;
+}
+
+.cs-flow__controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+  align-items: center;
+  justify-content: center;
+  margin-top: 0.6rem;
+}
+
+.cs-flow__controls button {
+  position: relative;
+  overflow: hidden;
+  padding: 0.35rem 0.7rem;
+  border-radius: 0.2rem;
+  font-size: 0.68rem;
+  color: var(--md-default-fg-color--light);
+  cursor: pointer;
+}
+
+@media screen and (max-width: 44.9375em) {
+  .cs-flow__controls {
+    gap: 0;
+  }
+
+  .cs-flow__controls button {
+    padding: 0.45rem 0.32rem;
+    font-size: 0.6rem;
+  }
+}
+
+.cs-flow__controls button:hover,
+.cs-flow__step[aria-current] {
+  color: var(--md-typeset-a-color);
+  background: var(--md-accent-fg-color--transparent);
+}
+
+.cs-flow__step::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 0;
+  height: 0.1rem;
+  background: var(--md-typeset-a-color);
+  transform: scaleX(var(--cs-progress, 0));
+  transform-origin: 0 50%;
+}
+
+.cs-flow__step:not([aria-current])::after {
+  display: none;
+}
+
+.cs-flow__controls .cs-flow__toggle {
+  padding: 0.3rem;
+  line-height: 0;
+}
+
+.cs-flow__toggle svg {
+  width: 1rem;
+  height: 1rem;
+  fill: currentcolor;
 }

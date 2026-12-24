@@ -4,9 +4,12 @@ When Traefik sits behind another proxy (Cloudflare, a load balancer, another Tra
 
 ```mermaid
 flowchart LR
-    C([Client<br/>203.0.113.7]) --> P[Proxy / CDN<br/>172.21.0.5]
-    P -- "X-Forwarded-For: 203.0.113.7" --> T[Traefik + bouncer]
-    T --> S[Service]
+    C([Client<br/>203.0.113.7]) e1@--> P[Proxy / CDN<br/>172.21.0.5]
+    P e2@-- "X-Forwarded-For: 203.0.113.7" --> T[Traefik + bouncer]
+    T e3@--> S[Service]
+    e1@{ animation: fast }
+    e2@{ animation: fast }
+    e3@{ animation: fast }
 ```
 
 ## Configure the plugin

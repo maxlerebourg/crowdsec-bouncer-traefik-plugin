@@ -10,6 +10,11 @@ A Traefik middleware that enforces [CrowdSec](https://www.crowdsec.net/) decisio
 
 > 📖 **Documentation**: [maxlerebourg.github.io/crowdsec-bouncer-traefik-plugin](https://maxlerebourg.github.io/crowdsec-bouncer-traefik-plugin/) has the guides, the examples and every configuration option.
 
+<picture>
+  <source media="(max-width: 600px)" srcset="https://raw.githubusercontent.com/maxlerebourg/crowdsec-bouncer-traefik-plugin/main/docs/assets/images/request-flow-portrait.svg">
+  <img alt="Animation: a request without a decision reaches the service, a banned IP gets a 403, an IP with a captcha decision gets the captcha page, and AppSec blocks an attack" src="https://raw.githubusercontent.com/maxlerebourg/crowdsec-bouncer-traefik-plugin/main/docs/assets/images/request-flow.svg">
+</picture>
+
 ## Features
 
 - **Ban**: requests from an IP with a `ban` decision get a `403`, or your own [ban page](https://maxlerebourg.github.io/crowdsec-bouncer-traefik-plugin/guides/ban-page/).

@@ -5,19 +5,25 @@
 ```mermaid
 flowchart TB
     subgraph Traefik
-        EP[Entrypoint] --> MW[Bouncer middleware]
-        MW --> SVC[Your services]
+        EP[Entrypoint] r1@--> MW[Bouncer middleware]
+        MW r2@--> SVC[Your services]
         MW <--> CACHE[(Cache<br/>memory or Redis)]
     end
     subgraph CrowdSec
-        AG[Agent<br/>parsers + scenarios] --> LAPI[Local API]
+        AG[Agent<br/>parsers + scenarios] l2@--> LAPI[Local API]
         APPSEC[AppSec component]
         LAPI <--> CAPI[(Central API<br/>community blocklist)]
     end
-    EP -- access logs --> AG
-    MW -- "decisions (stream / live)" --> LAPI
-    MW -- "request copy" --> APPSEC
+    EP l1@-- access logs --> AG
+    LAPI d1@-- "decisions (stream / live)" --> MW
+    MW r3@-- "request copy" --> APPSEC
     MW -. "alone mode only" .-> CAPI
+    r1@{ animation: fast }
+    r2@{ animation: fast }
+    r3@{ animation: fast }
+    l1@{ animation: slow }
+    l2@{ animation: slow }
+    d1@{ animation: slow }
 ```
 
 | Component | Role |

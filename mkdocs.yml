@@ -50,6 +50,8 @@ extra_css:
 
 extra_javascript:
   - javascripts/camelcase.js
+  - javascripts/reduced-motion.js
+  - javascripts/request-flow.js
 
 markdown_extensions:
   - admonition
@@ -81,6 +83,7 @@ markdown_extensions:
 
 exclude_docs: |
   requirements.txt
+  *.py
 
 plugins:
   - search
