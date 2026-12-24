@@ -51,6 +51,6 @@ The cache is shared by every CrowdSec middleware of a Traefik instance: an IP ba
 | LAPI `/v1/decisions/stream` | Every `updateIntervalSeconds` in `stream` mode | Only decision changes since the previous call |
 | LAPI `/v1/decisions` | Per uncached IP in `live` mode, every request in `none` mode | The client IP |
 | AppSec | Every request, when enabled | Method, URI, headers and up to `crowdsecAppsecBodyLimit` bytes of body |
-| LAPI `/v1/usage-metrics` | Every `metricsUpdateIntervalSeconds`, unless `0`. Never in `appsec` mode; to the CAPI in `alone` mode | Counters of blocked requests |
+| LAPI `/v1/usage-metrics` | Every `metricsUpdateIntervalSeconds`, unless `0`. Never in `appsec` mode; to the CAPI in `alone` mode | Requests processed, and dropped by decision origin |
 | CrowdSec CAPI | Every 2 hours in `alone` mode | Login and blocklist download |
 | Captcha provider | When a client submits a captcha | The captcha response, for verification |

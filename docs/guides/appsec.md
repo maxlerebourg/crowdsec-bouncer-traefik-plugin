@@ -12,7 +12,7 @@ It brings:
 | --- | --- |
 | CrowdSec | 1.6.0+ |
 | Plugin | 1.2.0+ |
-| Traefik | v3.7.13+ or v2.11.57+ (earlier versions miss `readTimeout` on HTTP/3 and forward request trailers filled by the body read) |
+| Traefik | v3.7.13+ or v2.11.57+ (earlier versions miss `readTimeout` on HTTP/3, GHSA-7ghq-v6jf-g56c, and forward request trailers filled by the body read, GHSA-v67p-phpq-fc8x) |
 
 ## 1. Enable AppSec in CrowdSec
 
@@ -94,7 +94,7 @@ $ docker exec crowdsec cscli alerts list
 
 ## Excluded locations
 
-`crowdsecAppsecExcludedLocations` skips AppSec for some requests, such as large uploads or machine-to-machine APIs where rules mostly raise false positives. **LAPI decisions still apply** to them.
+`crowdsecAppsecExcludedLocations` skips AppSec for some requests, such as large uploads or machine-to-machine APIs where rules mostly raise false positives. The body is neither buffered nor sent to AppSec, and `crowdsecAppsecUnreadableBodyBlock` does not apply. **LAPI decisions still apply** to them.
 
 ```yaml
 crowdsecAppsecExcludedLocations:
@@ -106,17 +106,17 @@ crowdsecAppsecExcludedLocations:
 Matching rules:
 
 - `/healthz` matches `/healthz` and everything below, like `/healthz/live`, but not `/healthzfoo`. An entry ending with `/` only matches below it.
-- An entry without a host applies to every host. The host is case-insensitive, without trailing dot. An entry with a port only matches requests whose `Host` carries that port.
+- An entry without a host applies to every host. The host is case-insensitive, without trailing dot. An entry with a port only matches requests whose `Host` carries that port; an entry without a port matches any port.
 - No wildcards, no regular expressions. The path is case-sensitive; the query string is ignored.
 - The path is the one the middleware receives: a middleware that runs before, such as `stripPrefix`, changes it.
-- For an entry with a path, a request is only excluded when its path can be read one way only: no percent-encoding, no `.`, `..` or empty segment, and only ASCII letters, digits and `-._~!$&'()+,=:@/`. Other requests are inspected.
+- For an entry with a path, a request is only excluded when its path can be read one way only: no percent-encoding, no `.`, `..` or empty segment, no segment made only of dots, and only ASCII letters, digits and `-._~!$&'()+,=:@/`. So `/healthz/..;/admin`, `/healthz%2F..%2Fadmin` or `/healthz/%252e%252e/admin` are inspected, not excluded, with `sanitizePath: false` too.
 - `/crowdsec-internal/challenge/` is always sent to AppSec, so bot detection keeps working on an excluded host.
 
 !!! danger "Every entry is a WAF bypass"
 
-    - **It matches requests, not routers.** Any router that receives a matching host and path skips AppSec, including a catch-all ``PathPrefix(`/`)`` router. An entry without a host, such as `/v2/`, excludes the `/v2/` of every application behind the middleware. Prefer narrow entries bound to a host.
+    - **It matches requests, not routers.** Any router that receives a matching host and path skips AppSec, including a catch-all ``PathPrefix(`/`)`` router or a `HostRegexp` that also answers that host. An entry without a host, such as `/v2/`, excludes the `/v2/` of every application behind the middleware. Prefer narrow entries bound to a host.
     - **AppSec never sees excluded requests**: no in-band or out-of-band rule, and no scenario built on AppSec events, reacts to them. Scenarios that read Traefik's access logs still see them.
-    - Some backends take the path from a header such as `X-Original-URL` or `X-Rewrite-URL`. Strip these headers in front of such a backend.
+    - Some backends take the path from a header such as `X-Original-URL` or `X-Rewrite-URL`: behind them, a request to an excluded path can reach another resource uninspected. AppSec does not route on these headers either, so strip them in front of such a backend whether or not you exclude anything.
 
 This differs from `EXCLUDE_LOCATION` in the nginx and HAProxy Lua bouncers, which skips the whole bouncer. In `crowdsecMode: appsec`, there is no LAPI check, so an excluded request is not checked at all.
 

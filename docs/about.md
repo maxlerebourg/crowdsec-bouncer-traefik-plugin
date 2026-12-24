@@ -4,7 +4,11 @@
 
 They first came across [fbonalair/traefik-crowdsec-bouncer](https://github.com/fbonalair/traefik-crowdsec-bouncer), which used Traefik's forward auth middleware: every request went through a web server, which then called another web service, the CrowdSec LAPI, to decide on the source IP. After proposing improvements such as a streaming mode and a local cache, they used the Traefik hackathon to implement the bouncer directly as a Traefik plugin: faster, and available to everyone on [plugins.traefik.io](https://plugins.traefik.io/plugins/6335346ca4caa9ddeffda116/crowdsec-bouncer-traefik-plugin).
 
+The project is maintained by both of them, see [MAINTAINERS.md](https://github.com/maxlerebourg/crowdsec-bouncer-traefik-plugin/blob/main/MAINTAINERS.md).
+
 ## Contributing
+
+See the [contributing guide](https://github.com/maxlerebourg/crowdsec-bouncer-traefik-plugin/blob/main/CONTRIBUTING.md) and the [security policy](https://github.com/maxlerebourg/crowdsec-bouncer-traefik-plugin/blob/main/SECURITY.md).
 
 Issues and pull requests are welcome on [GitHub](https://github.com/maxlerebourg/crowdsec-bouncer-traefik-plugin).
 

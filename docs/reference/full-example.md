@@ -56,6 +56,11 @@ http:
           crowdsecLapiScheme: http
           crowdsecLapiHost: crowdsec:8080
           crowdsecLapiPath: "/"
+          crowdsecLapiOrigins:
+            - crowdsec
+            - cscli
+          crowdsecLapiScenariosNotContaining:
+            - crowdsecurity/http-crawl-non_statics
           crowdsecLapiTLSInsecureVerify: false
           crowdsecCapiMachineId: login
           crowdsecCapiPassword: password

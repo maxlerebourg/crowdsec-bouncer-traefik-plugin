@@ -44,7 +44,7 @@ The plugin authenticates to the CrowdSec Local API either with an **API key** or
 
     See the [Kubernetes deployment](../deployment/kubernetes.md).
 
-CrowdSec does not require any format for the key, but use a long random value.
+CrowdSec does not require any format for the key, but use a long random value. See also CrowdSec's [LAPI management guide](https://docs.crowdsec.net/docs/user_guides/lapi_mgmt).
 
 ### Configure the plugin
 
@@ -92,7 +92,7 @@ The [tls-auth example](https://github.com/maxlerebourg/crowdsec-bouncer-traefik-
 - `/foo` authenticates with an **API key** over HTTPS, after verifying the server certificate with the CA;
 - `/bar` authenticates with a **client certificate**.
 
-A sidecar container generates the PKI with [`gencerts.sh`](https://github.com/maxlerebourg/crowdsec-bouncer-traefik-plugin/blob/main/examples/tls-auth/gencerts.sh) into a shared volume, then exits.
+A sidecar container generates the PKI with [`gencerts.sh`](https://github.com/maxlerebourg/crowdsec-bouncer-traefik-plugin/blob/main/examples/tls-auth/gencerts.sh) into a shared volume, then exits. The script must be in the same directory as its PKI inputs, [`examples/tls-auth/in/`](https://github.com/maxlerebourg/crowdsec-bouncer-traefik-plugin/tree/main/examples/tls-auth/in).
 
 ```bash
 make run_tlsauth

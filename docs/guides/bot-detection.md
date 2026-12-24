@@ -17,13 +17,13 @@ CrowdSec documentation: [intro](https://docs.crowdsec.net/docs/appsec/bot_detect
 
 ### 1. Route `/crowdsec-internal` through the middleware
 
-The challenge page loads its fingerprint script and proof-of-work worker from `/crowdsec-internal/challenge/...`, an absolute path. Every router protected by the middleware must also match that prefix, otherwise the script 404s, the challenge never completes, and nothing is logged:
+The challenge page loads its fingerprint script (`/crowdsec-internal/challenge/fpscanner.js`) and proof-of-work worker from `/crowdsec-internal/challenge/...`, an absolute path. Every router protected by the middleware must also match that prefix, otherwise the script 404s, the challenge never completes, and nothing is logged:
 
 ```yaml
 - "traefik.http.routers.my-router.rule=PathPrefix(`/my-app`) || PathPrefix(`/crowdsec-internal`)"
 ```
 
-Your backend never sees these requests: the plugin forwards them to AppSec and returns its answer, or `404` when AppSec does not serve them. Clients in `clientTrustedIps` bypass the plugin, so they are the only exception.
+Your backend never sees these requests: the plugin forwards them to AppSec and returns its answer, or `404` when AppSec does not serve them, for example when it is unreachable. CrowdSec requires the bouncer to forward `/crowdsec-internal/challenge/*` unchanged. Clients in `clientTrustedIps` bypass the plugin, so they are the only exception.
 
 ### 2. Keep `crowdsecAppsecBodyLimit` above 0
 
@@ -47,7 +47,7 @@ The challenge runs an inline script and a `blob:` worker, so AppSec sends it wit
 default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; worker-src 'self' blob:;
 ```
 
-The plugin replaces any policy already set on the response, as the [challenge protocol](https://docs.crowdsec.net/docs/appsec/bot_detection/challenge_protocol#requirements-for-a-remediation-component) requires. But Traefik's `headers` middleware applies its headers when the response is written, **after** the plugin: listed before the bouncer, it overwrites the challenge's policy with yours, and the page stays blank with *Refused to execute inline script* in the console.
+The plugin replaces any policy already set on the response, as the [challenge protocol](https://docs.crowdsec.net/docs/appsec/bot_detection/challenge_protocol#requirements-for-a-remediation-component) requires. But Traefik's `headers` middleware applies its headers when the response is written, **after** the plugin: listed before the bouncer, it overwrites the challenge's policy with yours, and the page stays blank with *Refused to execute inline script* or *Refused to create a worker* in the console.
 
 Put your CSP in a `headers` middleware listed **after** the bouncer; other security headers can stay before it:
 

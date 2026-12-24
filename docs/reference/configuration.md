@@ -55,6 +55,7 @@ Every option is optional except `enabled`, `crowdsecLapiKey` (or a client certif
 - Interval in seconds between metrics updates to Crowdsec
 - `0` disables metrics collection. A negative value is rejected and the middleware does not start
 - Not sent in `appsec` mode. In `alone` mode, sent to the Central API instead of the LAPI
+- Reports the requests processed, and the requests dropped by decision origin, like CrowdSec's own bouncers. Requests blocked by AppSec, or because the LAPI, Redis or AppSec cannot be reached, are not counted as dropped.
 
 ## Local API (LAPI)
 
@@ -65,6 +66,9 @@ See also: [Authenticate with the LAPI](../guides/lapi-authentication.md).
 | [`crowdsecLapiScheme`](#crowdseclapischeme) | `string` | `http` |
 | [`crowdsecLapiHost`](#crowdseclapihost) | `string` | `"crowdsec:8080"` |
 | [`crowdsecLapiPath`](#crowdseclapipath) | `string` | `"/"` |
+| [`crowdsecLapiOrigins`](#crowdseclapiorigins) | `[]string` | `[]` |
+| [`crowdsecLapiScenariosContaining`](#crowdseclapiscenarioscontaining) | `[]string` | `[]` |
+| [`crowdsecLapiScenariosNotContaining`](#crowdseclapiscenariosnotcontaining) | `[]string` | `[]` |
 | [`crowdsecLapiKey`](#crowdseclapikey) :material-file-key: | `string` | `""` |
 | [`crowdsecLapiTlsInsecureVerify`](#crowdseclapitlsinsecureverify) | `bool` | `false` |
 | [`crowdsecLapiTlsCertificateAuthority`](#crowdseclapitlscertificateauthority) :material-file-key: | `string` | `""` |
@@ -82,6 +86,25 @@ See also: [Authenticate with the LAPI](../guides/lapi-authentication.md).
 ### `crowdsecLapiPath` { #crowdseclapipath }
 
 - Crowdsec LAPI Server available on this path. Appended to `crowdsecLapiHost`. Need to finish with "/".
+
+### `crowdsecLapiOrigins` { #crowdseclapiorigins }
+
+- Only apply the LAPI decisions from these origins. LAPI matches them exactly: `crowdsec`, `cscli`, `cscli-import`, `console`, `lists`, `CAPI` or `remediation_sync`.
+- Empty applies every origin. Blank words are ignored.
+
+### `crowdsecLapiScenariosContaining` { #crowdseclapiscenarioscontaining }
+
+- Only apply the LAPI decisions whose scenario contains one of these words, for example `crowdsecurity/http`. Case-insensitive.
+
+### `crowdsecLapiScenariosNotContaining` { #crowdseclapiscenariosnotcontaining }
+
+- Do not apply the LAPI decisions whose scenario contains one of these words, for example `ssh`. Case-insensitive.
+
+!!! warning "Decision filters"
+
+    - The three filters are not used in `alone` mode. They apply to the whole Traefik instance: set the same values in every middleware.
+    - After a change, restart Traefik, and flush Redis if you use it: decisions already cached apply until they expire.
+    - In `stream` mode, LAPI sends only the longest decision per IP and type, and picks it before applying these filters. If that one is filtered out, a shorter decision that matches is not sent and **the IP is not blocked** ([crowdsecurity/crowdsec#3373](https://github.com/crowdsecurity/crowdsec/issues/3373)). `live` and `none` mode are not affected.
 
 ### `crowdsecLapiKey` { #crowdseclapikey }
 
@@ -318,6 +341,7 @@ See also: [AppSec](../guides/appsec.md), [Bot detection](../guides/bot-detection
 
 - PEM-encoded client Certificate of the Bouncer, presented to Appsec
 - File variant: `crowdsecAppsecTlsCertificateBouncerFile`
+- CrowdSec's AppSec component does not check client certificates and always authenticates with a key: only useful behind a proxy that requires mTLS
 
 ### `crowdsecAppsecTlsCertificateBouncerKey` { #crowdsecappsectlscertificatebouncerkey }
 

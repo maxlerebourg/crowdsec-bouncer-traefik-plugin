@@ -46,6 +46,10 @@ For example, to tell your users why they are blocked:
 
     `{{ .TraceID }}` is copied from a request header as is. Point `traceHeadersCustomName` at a header that a proxy in front of Traefik always sets or overwrites, not one the client chooses.
 
+!!! tip "Content-Security-Policy"
+
+    The ban page gets none of your default Content-Security-Policy: write the policy you need in the template.
+
 ## Try it
 
 ```bash

@@ -25,7 +25,7 @@ Cache values: `t` banned, `c` captcha, `f` not banned.
 
 ## Usage metrics in CrowdSec
 
-Every `metricsUpdateIntervalSeconds` (600 s by default), the plugin reports how many requests it blocked to the LAPI. Set the interval to `0` to disable it; a negative value is rejected and the middleware does not start. Nothing is reported in `appsec` mode, and in `alone` mode the report goes to the Central API.
+Every `metricsUpdateIntervalSeconds` (600 s by default), the plugin reports to the LAPI the requests it processed, and the requests it dropped by decision origin, like CrowdSec's own bouncers. Requests blocked by AppSec, or because the LAPI, Redis or AppSec cannot be reached, are not counted as dropped. Set the interval to `0` to disable it; a negative value is rejected and the middleware does not start. Nothing is reported in `appsec` mode, and in `alone` mode the report goes to the Central API.
 
 ```bash
 docker exec crowdsec cscli metrics show bouncers
