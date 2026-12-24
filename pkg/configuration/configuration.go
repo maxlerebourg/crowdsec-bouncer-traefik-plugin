@@ -80,6 +80,9 @@ type Config struct {
 	CrowdsecLapiScheme                         string   `json:"crowdsecLapiScheme,omitempty"`
 	CrowdsecLapiHost                           string   `json:"crowdsecLapiHost,omitempty"`
 	CrowdsecLapiPath                           string   `json:"crowdsecLapiPath,omitempty"`
+	CrowdsecLapiOrigins                        []string `json:"crowdsecLapiOrigins,omitempty"`
+	CrowdsecLapiScenariosContaining            []string `json:"crowdsecLapiScenariosContaining,omitempty"`
+	CrowdsecLapiScenariosNotContaining         []string `json:"crowdsecLapiScenariosNotContaining,omitempty"`
 	CrowdsecLapiKey                            string   `json:"crowdsecLapiKey,omitempty"`
 	CrowdsecLapiKeyFile                        string   `json:"crowdsecLapiKeyFile,omitempty"`
 	CrowdsecLapiTLSInsecureVerify              bool     `json:"crowdsecLapiTlsInsecureVerify,omitempty"`
@@ -151,58 +154,95 @@ func GetAppsecTimeout(config *Config) time.Duration {
 // New creates the default plugin configuration.
 func New() *Config {
 	return &Config{
-		Enabled:                           false,
-		LogLevel:                          LogINFO,
-		LogFormat:                         "common",
-		LogFilePath:                       "",
-		CrowdsecMode:                      LiveMode,
-		CrowdsecAppsecEnabled:             false,
-		CrowdsecAppsecFailureBlock:        true,
-		CrowdsecAppsecUnreachableBlock:    true,
-		CrowdsecAppsecUnreadableBodyBlock: true,
-		CrowdsecAppsecExcludedLocations:   []string{},
-		CrowdsecAppsecBodyLimit:           10485760,
-		CrowdsecAppsecTimeoutMilliseconds: 0,
-		CrowdsecAppsecScheme:              "",
-		CrowdsecAppsecHost:                "crowdsec:7422",
-		CrowdsecAppsecPath:                "/",
-		CrowdsecAppsecKey:                 "",
-		CrowdsecAppsecTLSInsecureVerify:   false,
-		CrowdsecLapiScheme:                HTTP,
-		CrowdsecLapiHost:                  "crowdsec:8080",
-		CrowdsecLapiPath:                  "/",
-		CrowdsecLapiKey:                   "",
-		CrowdsecLapiTLSInsecureVerify:     false,
-		UpdateIntervalSeconds:             60,
-		MetricsUpdateIntervalSeconds:      600,
-		UpdateMaxFailure:                  0,
-		StreamStartupBlock:                true,
-		DefaultDecisionSeconds:            60,
-		RemediationStatusCode:             http.StatusForbidden,
-		RemediationFallback:               ActionBan,
-		HTTPTimeoutSeconds:                10,
-		CaptchaProvider:                   "",
-		CaptchaCustomJsURL:                "",
-		CaptchaCustomValidateURL:          "",
-		CaptchaCustomKey:                  "",
-		CaptchaCustomResponse:             "",
-		CaptchaSiteKey:                    "",
-		CaptchaSecretKey:                  "",
-		CaptchaGracePeriodSeconds:         1800,
-		CaptchaFilePath:                   "/captcha.html",
-		BanFilePath:                       "",
-		TraceHeadersCustomName:            "",
-		RemediationHeadersCustomName:      "",
-		ForwardedHeadersCustomName:        "X-Forwarded-For",
-		ForwardedHeadersTrustedIPs:        []string{},
-		ClientTrustedIPs:                  []string{},
-		RedisCacheEnabled:                 false,
-		RedisCacheHost:                    "redis:6379",
-		RedisCacheReadHosts:               []string{},
-		RedisCachePassword:                "",
-		RedisCacheDatabase:                "",
-		RedisCacheUnreachableBlock:        true,
+		Enabled:                            false,
+		LogLevel:                           LogINFO,
+		LogFormat:                          "common",
+		LogFilePath:                        "",
+		CrowdsecMode:                       LiveMode,
+		CrowdsecAppsecEnabled:              false,
+		CrowdsecAppsecFailureBlock:         true,
+		CrowdsecAppsecUnreachableBlock:     true,
+		CrowdsecAppsecUnreadableBodyBlock:  true,
+		CrowdsecAppsecExcludedLocations:    []string{},
+		CrowdsecAppsecBodyLimit:            10485760,
+		CrowdsecAppsecTimeoutMilliseconds:  0,
+		CrowdsecAppsecScheme:               "",
+		CrowdsecAppsecHost:                 "crowdsec:7422",
+		CrowdsecAppsecPath:                 "/",
+		CrowdsecAppsecKey:                  "",
+		CrowdsecAppsecTLSInsecureVerify:    false,
+		CrowdsecLapiScheme:                 HTTP,
+		CrowdsecLapiHost:                   "crowdsec:8080",
+		CrowdsecLapiPath:                   "/",
+		CrowdsecLapiOrigins:                []string{},
+		CrowdsecLapiScenariosContaining:    []string{},
+		CrowdsecLapiScenariosNotContaining: []string{},
+		CrowdsecLapiKey:                    "",
+		CrowdsecLapiTLSInsecureVerify:      false,
+		UpdateIntervalSeconds:              60,
+		MetricsUpdateIntervalSeconds:       600,
+		UpdateMaxFailure:                   0,
+		StreamStartupBlock:                 true,
+		DefaultDecisionSeconds:             60,
+		RemediationStatusCode:              http.StatusForbidden,
+		RemediationFallback:                ActionBan,
+		HTTPTimeoutSeconds:                 10,
+		CaptchaProvider:                    "",
+		CaptchaCustomJsURL:                 "",
+		CaptchaCustomValidateURL:           "",
+		CaptchaCustomKey:                   "",
+		CaptchaCustomResponse:              "",
+		CaptchaSiteKey:                     "",
+		CaptchaSecretKey:                   "",
+		CaptchaGracePeriodSeconds:          1800,
+		CaptchaFilePath:                    "/captcha.html",
+		BanFilePath:                        "",
+		TraceHeadersCustomName:             "",
+		RemediationHeadersCustomName:       "",
+		ForwardedHeadersCustomName:         "X-Forwarded-For",
+		ForwardedHeadersTrustedIPs:         []string{},
+		ClientTrustedIPs:                   []string{},
+		RedisCacheEnabled:                  false,
+		RedisCacheHost:                     "redis:6379",
+		RedisCacheReadHosts:                []string{},
+		RedisCachePassword:                 "",
+		RedisCacheDatabase:                 "",
+		RedisCacheUnreachableBlock:         true,
 	}
+}
+
+// GetLapiDecisionQuery builds once the query suffix that filters the LAPI decisions by origin and scenario.
+func GetLapiDecisionQuery(config *Config) string {
+	if config.CrowdsecMode == AloneMode {
+		return ""
+	}
+	query := url.Values{}
+	for key, entries := range map[string][]string{
+		"origins":                  config.CrowdsecLapiOrigins,
+		"scenarios_containing":     config.CrowdsecLapiScenariosContaining,
+		"scenarios_not_containing": config.CrowdsecLapiScenariosNotContaining,
+	} {
+		if words := cleanWords(entries); len(words) > 0 {
+			query.Set(key, strings.Join(words, ","))
+		}
+	}
+	if len(query) == 0 {
+		return ""
+	}
+	return "&" + query.Encode()
+}
+
+// cleanWords drops blank words: LAPI matches an empty word against every scenario.
+func cleanWords(entries []string) []string {
+	words := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		for _, word := range strings.Split(entry, ",") {
+			if word = strings.TrimSpace(word); word != "" {
+				words = append(words, word)
+			}
+		}
+	}
+	return words
 }
 
 // GetVariable get variable from file and after in the variables gave by user.

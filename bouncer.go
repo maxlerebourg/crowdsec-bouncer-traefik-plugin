@@ -118,6 +118,7 @@ type Bouncer struct {
 	remediationCustomHeader   string
 	forwardedCustomHeader     string
 	crowdsecStreamRoute       string
+	crowdsecQuery             string
 	crowdsecHeader            string
 	redisUnreachableBlock     bool
 	banTemplate               *template.Template
@@ -184,6 +185,7 @@ func New(_ context.Context, next http.Handler, config *configuration.Config, nam
 
 	var tlsConfig *tls.Config
 	crowdsecStreamRoute := ""
+	crowdsecQuery := ""
 	crowdsecHeader := ""
 	if config.CrowdsecMode == configuration.AloneMode {
 		config.CrowdsecCapiMachineID, _ = configuration.GetVariable(config, "CrowdsecCapiMachineID")
@@ -196,6 +198,7 @@ func New(_ context.Context, next http.Handler, config *configuration.Config, nam
 		crowdsecHeader = crowdsecCapiHeader
 	} else {
 		crowdsecStreamRoute = crowdsecLapiStreamRoute
+		crowdsecQuery = configuration.GetLapiDecisionQuery(config)
 		crowdsecHeader = crowdsecLapiHeader
 		tlsConfig, err = configuration.GetTLSConfigCrowdsec(config, log, false)
 		if err != nil {
@@ -255,6 +258,7 @@ func New(_ context.Context, next http.Handler, config *configuration.Config, nam
 		banTemplateContentType:    banTemplateContentType,
 		traceCustomHeader:         config.TraceHeadersCustomName,
 		crowdsecStreamRoute:       crowdsecStreamRoute,
+		crowdsecQuery:             crowdsecQuery,
 		crowdsecHeader:            crowdsecHeader,
 		log:                       log,
 		serverPoolStrategy: &ip.PoolStrategy{
@@ -666,7 +670,7 @@ func handleNoStreamCache(bouncer *Bouncer, remoteIP string) (string, error) {
 		Scheme:   bouncer.crowdsecScheme,
 		Host:     bouncer.crowdsecHost,
 		Path:     bouncer.crowdsecPath + crowdsecLapiRoute,
-		RawQuery: fmt.Sprintf("ip=%v", remoteIP),
+		RawQuery: fmt.Sprintf("ip=%v%s", remoteIP, bouncer.crowdsecQuery),
 	}
 	body, err := crowdsecQuery(bouncer, routeURL.String(), nil)
 	if err != nil {
@@ -796,7 +800,7 @@ func handleStreamCache(bouncer *Bouncer) error {
 		Scheme:   bouncer.crowdsecScheme,
 		Host:     bouncer.crowdsecHost,
 		Path:     bouncer.crowdsecPath + bouncer.crowdsecStreamRoute,
-		RawQuery: fmt.Sprintf("startup=%t", !isCrowdsecStreamHealthy || isCrowdsecStreamStartup),
+		RawQuery: fmt.Sprintf("startup=%t%s", !isCrowdsecStreamHealthy || isCrowdsecStreamStartup, bouncer.crowdsecQuery),
 	}
 	body, err := crowdsecQuery(bouncer, streamRouteURL.String(), nil)
 	if err != nil {
