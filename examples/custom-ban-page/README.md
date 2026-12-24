@@ -19,7 +19,7 @@ It is not directly accessible from Traefik even when importing the plugin, so [d
 ```yaml 
   ...
   traefik:
-    image: "traefik:v2.11.0"
+    image: "traefik:v3.8.0"
     volumes:
       - './ban.html:/ban.html'
   ...

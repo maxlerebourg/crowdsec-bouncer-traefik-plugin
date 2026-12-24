@@ -61,7 +61,12 @@ make e2e_mock_stream-mode
 
 # the whole suite
 make e2e_mock
+
+# the whole suite with the plugin run by Yaegi v1
+YAEGI_RUNTIME=v1 make e2e_mock
 ```
+
+The plugin's manifest sets `runtimeVersion: v2`, so Traefik runs it with Yaegi v2. With `YAEGI_RUNTIME=v1`, the suite loads the plugin from a copy of the repository whose `.traefik.yml` does not set `runtimeVersion`, and Traefik runs it with its default, Yaegi v1.
 
 ## Layout
 
